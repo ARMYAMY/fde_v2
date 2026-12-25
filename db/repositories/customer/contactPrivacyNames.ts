@@ -20,7 +20,8 @@ export function contactNamesIn(value: unknown): string[] {
     const primary = [record.speaker, record.person, record.decisionMakerName,
       ...(contact ? [record.fullName, record.name] : [])].find(field => typeof field === "string" && field.trim());
     if (typeof primary === "string") {
-      const aliases = [record.fullName, record.nickname, record.alias, record.aliases].flatMap(field =>
+      const person = contact || typeof record.speaker === "string" || typeof record.person === "string";
+      const aliases = [...(person ? [record.name] : []), record.fullName, record.nickname, record.alias, record.aliases].flatMap(field =>
         Array.isArray(field) ? field : [field]).filter((field): field is string => typeof field === "string" && !!field.trim() && field !== primary);
       names.add(aliases.length ? `${primary}（${aliases.join("、")}）` : primary.trim());
     }

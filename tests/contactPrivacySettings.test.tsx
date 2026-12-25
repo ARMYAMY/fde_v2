@@ -5,16 +5,17 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ContactPrivacyState as Privacy, SetContactPrivacyInput as Change } from '@contracts/customerContactPrivacy';
 const api = vi.hoisted(() => ({
-  actor: { id: 7 }, read: vi.fn(), write: vi.fn(), master: vi.fn(), module: vi.fn(), pending: vi.fn(), success: vi.fn(), options: vi.fn(),
+  actor: { id: 7 }, read: vi.fn(), write: vi.fn(), master: vi.fn(), module: vi.fn(), pending: vi.fn(), success: vi.fn(), options: vi.fn(), confirm: vi.fn(),
 }));
-const settingKey = (input: { groupId: number }) => [['customerGroup', 'getContactPrivacy'], { input }] as const;
+const settingKey = (input: { groupId: number }) => [['customerGroup', 'getContactPrivacy'], { input, type: 'query' }] as const;
 vi.mock('../src/hooks/useAuth', () => ({ useAuth: () => ({ user: api.actor }) }));
 vi.mock('../src/components/common/AppNotifications', () => ({ useNotify: () => ({ success: api.success }) }));
-vi.mock('@trpc/react-query', () => ({ getQueryKey: (_procedure: unknown, input?: { groupId: number }) => input
-  ? [['customerGroup', 'getContactPrivacy'], { input }] : [['customerGroup', 'getContactPrivacy']] }));
+vi.mock('../src/components/common/AppConfirm', () => ({ useConfirm: () => api.confirm }));
+vi.mock('@trpc/react-query', () => ({ getQueryKey: (_procedure: unknown, input?: { groupId: number }, type = 'any') => input
+  ? [['customerGroup', 'getContactPrivacy'], { input, ...(type !== 'any' ? { type } : {}) }] : [['customerGroup', 'getContactPrivacy']] }));
 vi.mock('../src/providers/trpc', async () => {
   const { useQuery, useMutation, useQueryClient } = await import('@tanstack/react-query');
-  const key = (input: { groupId: number }) => [['customerGroup', 'getContactPrivacy'], { input }] as const;
+  const key = (input: { groupId: number }) => [['customerGroup', 'getContactPrivacy'], { input, type: 'query' }] as const;
   return { trpc: {
     useUtils: () => {
       const client = useQueryClient();
@@ -89,6 +90,7 @@ beforeEach(() => {
   api.write.mockReset().mockResolvedValue({ ...initial, anonymous: true, version: 4 });
   api.master.mockReset().mockResolvedValue({ speaker: '陈明远' });
   api.module.mockReset(); api.pending.mockReset();
+  api.confirm.mockReset().mockResolvedValue(true);
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   host = document.createElement('div'); document.body.append(host);
@@ -126,7 +128,55 @@ it('loads the actual state, saves explicitly with a version and operation ID, an
   expect(checkbox.checked).toBe(true);
   expect(button('保存姓名设置').disabled).toBe(true);
   expect(reset.mock.calls.length).toBe(resetsBeforeSaving + 1);
+  expect(api.confirm).toHaveBeenCalledTimes(1);
 });
+
+it('warns before a local setting change and leaves the current business draft and cache intact when canceled', async () => {
+  client.setQueryData(masterKey, { id: 1, speaker: '陈明远', contactPrivacy: { anonymous: false, version: 3 } });
+  await mountCustomer();
+  await vi.waitFor(async () => { await flush(); expect(host.querySelector('form')).not.toBeNull(); });
+  const draft = host.querySelector<HTMLInputElement>('input[aria-label="未提交的主档选择"]')!;
+  draft.value = '尚未保存的POC与痛点内容';
+  const before = client.getQueryData(masterKey);
+  const reset = vi.spyOn(client, 'resetQueries');
+  api.confirm.mockResolvedValueOnce(false);
+  await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await click('保存姓名设置');
+  expect(api.confirm).toHaveBeenCalledWith(expect.objectContaining({
+    description: '切换会刷新当前客户页，未保存的业务编辑将丢失。请先保存或取消其他编辑。',
+    cancelLabel: '返回处理编辑', confirmLabel: '放弃未保存编辑并切换', tone: 'danger', signal: expect.any(AbortSignal),
+  }));
+  expect(api.write).not.toHaveBeenCalled();
+  expect(reset).not.toHaveBeenCalled();
+  expect(client.getQueryData(masterKey)).toBe(before);
+  expect(draft.isConnected).toBe(true);
+  expect(draft.value).toBe('尚未保存的POC与痛点内容');
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
+  expect(button('保存姓名设置').disabled).toBe(false);
+});
+
+it.each(['unmount', 'customer', 'account', 'owner', 'policy'])(
+  'aborts a pending confirmation after the %s changes and ignores its late approval', async change => {
+    const pending = deferred<boolean>();
+    api.confirm.mockReturnValueOnce(pending.promise);
+    await mount(); await ready(); await toggle(); await click('保存姓名设置');
+    const signal = api.confirm.mock.calls[0][0].signal as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    expect(api.write).not.toHaveBeenCalled();
+    if (change === 'unmount') await act(async () => root.render(null));
+    else if (change === 'customer') await mount(2);
+    else if (change === 'account') { api.actor = { id: 8 }; await mount(); }
+    else await act(async () => client.setQueryData(settingKey({ groupId: 1 }), change === 'owner'
+      ? { ...initial, ownerUserId: 8, canManage: false }
+      : { ...initial, anonymous: true, version: 4 }));
+    await flush();
+    expect(signal.aborted).toBe(true);
+    await act(async () => pending.resolve(true));
+    await flush();
+    expect(api.write).not.toHaveBeenCalled();
+    expect(api.success).not.toHaveBeenCalled();
+  },
+);
 
 it('shows the server state without offering controls to a read-only viewer', async () => {
   api.read.mockResolvedValue({ ...initial, anonymous: true, canManage: false });
@@ -308,6 +358,35 @@ it('recognizes a committed result after losing its response without writing agai
   expect(api.write).toHaveBeenCalledTimes(1);
   expect(host.querySelector<HTMLInputElement>('input')!.checked).toBe(true);
   expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each([true, false])('does not replace a newer policy with a late mutation result whose anonymous value is %s', async anonymous => {
+  const waiting = deferred<Privacy>();
+  api.write.mockReturnValueOnce(waiting.promise);
+  client.setQueryData(masterKey, { id: 1, speaker: '陈明远', contactPrivacy: { anonymous: false, version: 3 } });
+  await mountCustomer();
+  await vi.waitFor(async () => { await flush(); expect(host.querySelector('form')).not.toBeNull(); });
+  const draft = host.querySelector<HTMLInputElement>('input[aria-label="未提交的主档选择"]')!;
+  await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await click('保存姓名设置');
+  expect(api.write).toHaveBeenCalledTimes(1);
+  const newer = { ...initial, anonymous: true, version: 5 };
+  await act(async () => {
+    client.setQueryData(masterKey, { id: 1, speaker: '陈**', contactPrivacy: { anonymous: true, version: 5 } });
+    client.setQueryData(settingKey({ groupId: 1 }), newer);
+  });
+  await flush();
+  expect(draft.isConnected).toBe(true);
+  const reset = vi.spyOn(client, 'resetQueries');
+  await act(async () => waiting.resolve({ ...initial, anonymous, version: 4 }));
+  await flush();
+  expect(client.getQueryData(settingKey({ groupId: 1 }))).toEqual(newer);
+  expect(client.getQueryData(masterKey)).toMatchObject({ speaker: '陈**', contactPrivacy: { anonymous: true, version: 5 } });
+  expect(draft.isConnected).toBe(true);
+  expect(reset).not.toHaveBeenCalled();
+  expect(api.success).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('该操作已有结果');
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
 });
 
 it('keeps a changed choice actionable when both saving and the recovery read are unconfirmed', async () => {

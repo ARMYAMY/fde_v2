@@ -136,6 +136,42 @@ const storedPageFacts = () => ({ ...storedContacts(), pains: db.select().from(sc
   summaries: db.select().from(schema.visitSummaries).all() });
 
 describe("#409 customer contact anonymity at read boundaries", () => {
+  it("includes a contact's separately saved name in prose masking while retaining its speaker identity", async () => {
+    const f = await fixture();
+    await setAnonymous(f.owner, f.a.group.id, false);
+    const name = "林予安";
+    const projectName = "合成对照项目";
+    const contact = { speaker: "发言者1", name, role: `${name}负责复核`, influence: "high",
+      concerns: [`${name}确认资料`], attitude: `${name}支持试点`, evidence_quote: `${name}同意提供样本` };
+    const summary = `${f.a.group.name}的${projectName}由${name}对接`;
+    // The normal save endpoint preserves this supported speaker-plus-name shape.
+    await f.owner.api.customer.update.mutate({ slug: f.a.visit.slug, summary, data: {
+      customer_profile: { name: f.a.group.name },
+      project: { name: projectName, decisionMakerName: "顾思衡" }, stakeholders: [contact],
+    } });
+    const saved = await f.owner.api.customer.getBySlug.query({ slug: f.a.visit.slug });
+    expect(saved!.data).toMatchObject({ stakeholders: [contact] });
+    expect(JSON.stringify(db.select().from(schema.stakeholders).all())).not.toContain(name);
+    expect(JSON.stringify(db.select().from(schema.visitSummaries).all())).not.toContain(name);
+    const before = storedPageFacts();
+
+    await setAnonymous(f.owner, f.a.group.id, true);
+    const hidden = await f.reader.api.customerGroup.getMaster.query({ groupId: f.a.group.id });
+    expect(JSON.stringify(hidden)).not.toContain(name);
+    expect(hidden!.name).toBe(f.a.group.name);
+    expect(hidden!.visits[0].summary).toBe(`${f.a.group.name}的${projectName}由发**对接`);
+    expect(hidden!.visits[0].data).toMatchObject({ customer_profile: { name: f.a.group.name },
+      project: { name: projectName }, stakeholders: [{
+      speaker: "发**", name: "发**", role: "发**负责复核", concerns: ["发**确认资料"],
+      attitude: "发**支持试点", evidence_quote: "发**同意提供样本",
+    }] });
+    await setAnonymous(f.owner, f.a.group.id, false);
+    const shown = await f.reader.api.customerGroup.getMaster.query({ groupId: f.a.group.id });
+    expect(shown!.visits[0].data).toEqual(saved!.data);
+    expect(shown!.visits[0].summary).toBe(summary);
+    expect(storedPageFacts()).toEqual(before);
+  });
+
   it("masks summary-only identities in customer overview summaries and pain points without crossing customer settings", async () => {
     const f = await fixture();
     for (const { visit } of [f.a, f.b]) {

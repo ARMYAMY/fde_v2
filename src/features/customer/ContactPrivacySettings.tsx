@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { getQueryKey } from '@trpc/react-query';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useNotify } from '@/components/common/AppNotifications';
+import { useConfirm } from '@/components/common/AppConfirm';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
 import { trpc } from '@/providers/trpc';
@@ -99,17 +100,21 @@ function PrivacyEditor({ groupId, scope, privacy, reload }: {
 }) {
   const [change, setChange] = useState<Change | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [needsRead, setNeedsRead] = useState(false);
   const [problem, setProblem] = useState('');
   const active = useRef(true);
+  const pendingConfirmation = useRef<AbortController | null>(null);
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => { active.current = false; pendingConfirmation.current?.abort(); };
   }, []);
+  useEffect(() => () => { pendingConfirmation.current?.abort(); }, [privacy.version]);
   const mutation = trpc.customerGroup.setContactPrivacy.useMutation();
   const utils = trpc.useUtils();
   const cache = useQueryClient();
   const notify = useNotify();
+  const confirmDialog = useConfirm();
   const selected = change?.anonymous ?? privacy.anonymous;
   const conflict = change !== null && (change.expectedVersion !== privacy.version || change.expectedOwnerUserId !== privacy.ownerUserId);
 
@@ -122,10 +127,16 @@ function PrivacyEditor({ groupId, scope, privacy, reload }: {
     setProblem('');
   }
 
+  async function prepareResult(result: Privacy) {
+    const queryKey = getQueryKey(trpc.customerGroup.getContactPrivacy, { groupId }, 'query');
+    const newerIsKnown = () => (cache.getQueryData<Privacy>(queryKey)?.version ?? result.version) > result.version;
+    if (!active.current || newerIsKnown()) return false;
+    await cache.cancelQueries({ queryKey });
+    return active.current && !newerIsKnown();
+  }
+
   async function finish(result: Privacy, checked = false) {
-    if (!active.current) return;
-    await cache.cancelQueries({ queryKey: getQueryKey(trpc.customerGroup.getContactPrivacy, { groupId }) });
-    if (!active.current) return;
+    if (!(await prepareResult(result))) return;
     const refresh = refreshContactContent(cache, scope, groupId, result);
     utils.customerGroup.getContactPrivacy.setData({ groupId }, result);
     setChange(null); setNeedsRead(false); setProblem('');
@@ -135,10 +146,22 @@ function PrivacyEditor({ groupId, scope, privacy, reload }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!change || busy || conflict) return;
+    if (!change || busy || conflict || pendingConfirmation.current) return;
     const input = change;
-    setBusy(true); setProblem('');
+    const confirmation = new AbortController();
+    pendingConfirmation.current = confirmation;
+    setBusy(true); setConfirming(true); setProblem('');
     try {
+      const confirmed = await confirmDialog({
+        title: '切换联系人姓名显示？',
+        description: '切换会刷新当前客户页，未保存的业务编辑将丢失。请先保存或取消其他编辑。',
+        cancelLabel: '返回处理编辑',
+        confirmLabel: '放弃未保存编辑并切换',
+        tone: 'danger',
+        signal: confirmation.signal,
+      });
+      if (!confirmed || !active.current || confirmation.signal.aborted) return;
+      setConfirming(false);
       if (needsRead) {
         const current = await reload();
         if (!active.current) return;
@@ -151,6 +174,7 @@ function PrivacyEditor({ groupId, scope, privacy, reload }: {
       const result = await mutation.mutateAsync(input);
       if (!active.current) return;
       if (result.anonymous !== input.anonymous) {
+        if (!(await prepareResult(result))) return;
         utils.customerGroup.getContactPrivacy.setData({ groupId }, result);
         setProblem('该操作已有结果，当前设置又有更新，请核对后再保存。');
         return;
@@ -166,7 +190,8 @@ function PrivacyEditor({ groupId, scope, privacy, reload }: {
       if (active.current && current && current.version !== input.expectedVersion &&
           current.anonymous === input.anonymous && current.canManage) await finish(current, true);
     } finally {
-      if (active.current) setBusy(false);
+      if (pendingConfirmation.current === confirmation) pendingConfirmation.current = null;
+      if (active.current) { setBusy(false); setConfirming(false); }
     }
   }
 
@@ -180,7 +205,7 @@ function PrivacyEditor({ groupId, scope, privacy, reload }: {
         联系人姓名匿名
       </label>
       <Button type="submit" size="sm" variant="outline" disabled={busy || !change || conflict}>
-        {busy ? '正在保存…' : needsRead ? '核对并重试保存' : '保存姓名设置'}
+        {busy ? confirming ? '等待确认…' : '正在保存…' : needsRead ? '核对并重试保存' : '保存姓名设置'}
       </Button>
       {conflict && <Button type="button" size="sm" variant="link" disabled={busy}
         onClick={() => choose(selected)}>按最新设置重新核对</Button>}

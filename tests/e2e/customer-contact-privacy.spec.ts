@@ -7,11 +7,83 @@ async function setAnonymous(page: Page, groupId: number, anonymous: boolean) {
   await expect(checkbox).toBeVisible();
   if (await checkbox.isChecked() !== anonymous) {
     await checkbox.setChecked(anonymous);
+  }
+  if (await form.getByRole('button', { name: '保存姓名设置', exact: true }).isEnabled()) {
     await form.getByRole('button', { name: '保存姓名设置', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: '切换联系人姓名显示？', exact: true });
+    await expect(confirmation).toContainText('未保存的业务编辑将丢失');
+    await expect(confirmation.getByRole('button', { name: '返回处理编辑', exact: true })).toBeFocused();
+    await confirmation.getByRole('button', { name: '放弃未保存编辑并切换', exact: true }).click();
   }
   await expect.poll(async () => (await projectApi(page).customerGroup.getContactPrivacy.query({ groupId })).anonymous).toBe(anonymous);
   await expect(checkbox).toBeChecked({ checked: anonymous });
   await expect(form.getByRole('button', { name: '保存姓名设置', exact: true })).toBeDisabled();
+}
+
+for (const width of [1440, 390]) {
+  test(`canceling the privacy warning preserves unsaved POC and pain edits at ${width}px`, async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+    await loginProjectUser(page);
+    const owner = projectApi(page);
+    const name = `合成客户编辑保护 ${width} ${Date.now()}`;
+    const master = await owner.customerGroup.createMaster.mutate({ name });
+    const groupId = master.id;
+    const original = await owner.customerGroup.getContactPrivacy.query({ groupId });
+    if (original.anonymous) {
+      if (original.ownerUserId === null) throw Error('Expected a synthetic customer owner');
+      await owner.customerGroup.setContactPrivacy.mutate({ groupId, anonymous: false,
+        expectedVersion: original.version, expectedOwnerUserId: original.ownerUserId, operationId: crypto.randomUUID() });
+    }
+    const saved = await owner.customer.createFromPack.mutate({ name, slug: `privacy-draft-${groupId}`, customerGroupId: groupId,
+      summary: '陈明远确认试点范围', data: { stakeholders: [{ speaker: '陈明远', role: '运营负责人' }] } });
+    await owner.painPoint.create.mutate({ customerId: saved.customerId, pain: '原先保存的痛点', impact: '原先保存的影响' });
+    const before = await owner.customerGroup.getContactPrivacy.query({ groupId });
+    let privacyWrites = 0;
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().includes('customerGroup.setContactPrivacy')) privacyWrites++;
+    });
+    await page.goto(`/#/customers/profile?groupId=${groupId}&view=overview&scope=meeting&visit=privacy-draft-${groupId}`);
+    await page.getByRole('tab', { name: 'POC场景', exact: true }).click();
+    const poc = page.getByRole('tabpanel', { name: 'POC场景', exact: true });
+    await poc.getByRole('button', { name: '添加POC场景', exact: true }).click();
+    await poc.getByPlaceholder('POC场景名称', { exact: true }).fill('尚未保存的POC场景');
+    const settings = page.getByRole('form', { name: '联系人姓名设置', exact: true });
+    await settings.getByRole('checkbox', { name: '联系人姓名匿名', exact: true }).check();
+    await settings.getByRole('button', { name: '保存姓名设置', exact: true }).click();
+    const warning = page.getByRole('dialog', { name: '切换联系人姓名显示？', exact: true });
+    await expect(warning).toContainText('请先保存或取消其他编辑');
+    await expect(warning.getByRole('button', { name: '返回处理编辑', exact: true })).toBeFocused();
+    await testInfo.attach(`contact-privacy-unsaved-warning-${width}`, { body: await page.screenshot({ type: 'jpeg', quality: 50 }), contentType: 'image/jpeg' });
+    await warning.getByRole('button', { name: '返回处理编辑', exact: true }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(poc.getByPlaceholder('POC场景名称', { exact: true })).toHaveValue('尚未保存的POC场景');
+    expect(privacyWrites).toBe(0);
+    expect(await owner.customerGroup.getContactPrivacy.query({ groupId })).toEqual(before);
+    await poc.getByRole('button', { name: '取消', exact: true }).click();
+
+    await page.getByRole('tab', { name: '痛点', exact: true }).click();
+    const pains = page.getByRole('tabpanel', { name: '痛点', exact: true });
+    await pains.getByTitle('编辑', { exact: true }).click();
+    await pains.getByPlaceholder('痛点描述', { exact: true }).fill('尚未保存的痛点修改');
+    await settings.getByRole('button', { name: '保存姓名设置', exact: true }).click();
+    await warning.getByRole('button', { name: '返回处理编辑', exact: true }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(pains.getByPlaceholder('痛点描述', { exact: true })).toHaveValue('尚未保存的痛点修改');
+    expect(privacyWrites).toBe(0);
+    expect(await owner.customerGroup.getContactPrivacy.query({ groupId })).toEqual(before);
+    await pains.getByRole('button', { name: '取消', exact: true }).click();
+
+    await setAnonymous(page, groupId, true);
+    expect(privacyWrites).toBe(1);
+    expect(await owner.pocScenario.listByCustomer.query({ customerId: saved.customerId })).toHaveLength(0);
+    expect(await owner.painPoint.listByCustomer.query({ customerId: saved.customerId })).toMatchObject([{ pain: '原先保存的痛点', impact: '原先保存的影响' }]);
+    expect(JSON.stringify(await owner.customerGroup.getMaster.query({ groupId }))).not.toContain('陈明远');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(errors).toEqual([]);
+  });
 }
 
 async function expectContactNames(page: Page, names: string[]) {
