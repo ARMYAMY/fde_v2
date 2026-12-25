@@ -6,6 +6,7 @@ export function findLibraryOriginal(id: number) {
   return getDb()
     .select({
       id: sourceDocuments.id,
+      version: sourceDocuments.version,
       projectId: sourceDocuments.projectId,
       storageKey: sourceDocuments.storageKey,
       originalFileName: sourceDocuments.originalFileName,
