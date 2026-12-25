@@ -43,6 +43,8 @@ M12 首次上传多份转写文字（#55）：页面继续调用现有生成和�
 
 ## 公共影响与维护规则
 
+M05 客户联系人姓名匿名（#409）：[主档设置](../../src/features/customer/ContactPrivacySettings.tsx)经[设置用例](../../api/application/customer/contactPrivacySettings.ts)与[配置仓储](../../db/repositories/customer/contactPrivacy.ts)保存；[纯姓名规则](../../domain/customer/contactPrivacy.ts)及[公开响应投影](../../api/application/customer/contactPrivacyProjection.ts)支持客户展示页，内部采纳与来源校验保留原值。[任务记录](../tasks/409-contact-privacy.md)记录默认开启匿名、原始资料沿用既有权限及本轮仅客户展示页的验收范围；其它入口的现存投影不代表全入口匿名承诺。
+
 #225 由[承诺核对](../../src/features/knowledge-pack/CustomerCommitmentReview.tsx)挂载[累计预览](../../src/components/customer/CustomerArchiveReview.tsx)，[纯规则](../../domain/customer/archivePreview.ts)累计覆盖、追加、精确文本去重合并及暂缓，[比对适配](../../domain/customer/archiveComparisonPreview.ts)按字段展示可靠的承诺方/日期变更。当前不能正式采用的字段明确仅预览，并阻断整轮采用准备以免漏项；客户概览布局保持不变。范围、正式来源依赖及回归见[#225记录](../tasks/225-conflict-preview.md)。
 
 #222 的拜访历史分析由客户材料区的 [历史选择组件](../../src/features/knowledge-pack/VisitAnalysisHistory.tsx) 经 [history router](../../api/routers/visitAnalysisHistory.ts) 进入 [历史读取用例](../../api/application/customer/visitAnalysisHistory.ts)，复用原文权限后读取 [快照仓储](../../db/repositories/customer/visitAnalysisHistory.ts)。[候选与引文规则](../../domain/customer/visitAnalysisHistory.ts) 保留结果内候选 ID、四类候选及原版 UTF-16 引文定位；[旧 service](../../api/services/visitAnalysisHistory.ts) 兼容分析引擎与路由。生成快照与人工修订总结分开，旧分析缺少材料来源时保留缺失状态；缺表列表为空、单条读取为 NOT_FOUND。材料及任务绑定、结果保存由 #209 接入同一事务。回归覆盖 [历史分析集成](../../tests/integration/visitAnalysisHistory.test.ts)、[组件交互](../../tests/visitAnalysisHistory.test.tsx) 和 [正式材料流程](../../tests/e2e/material-workflow.spec.ts)，当前组合结果按原 PR 的隔离 CI 记录。

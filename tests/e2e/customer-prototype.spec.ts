@@ -17,6 +17,11 @@ for (const width of [1440, 1024, 390, 375]) {
     const api = projectApi(page);
     const name = `虚构融合版客户 ${width} ${Date.now()}`;
     const master = await api.customerGroup.createMaster.mutate({ name, industry: "虚构制造行业" });
+    const privacy = await api.customerGroup.getContactPrivacy.query({ groupId: master.id });
+    if (!privacy.canManage || privacy.ownerUserId === null) throw new Error("Expected the fixture's explicit customer owner");
+    // This navigation regression uses a disclosed name independently of the default.
+    await api.customerGroup.setContactPrivacy.mutate({ groupId: master.id, anonymous: false,
+      expectedVersion: privacy.version, expectedOwnerUserId: privacy.ownerUserId, operationId: randomUUID() });
     const slug = `fixture-prototype-${master.id}`;
     await api.customer.create.mutate({ name, slug, summary: "旧会议的独立摘要", data: {
       stakeholders: [{ speaker: "虚构业务联系人", role: "运营负责人", concerns: ["信息完整性"] }],

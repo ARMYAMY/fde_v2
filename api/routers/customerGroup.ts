@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { transferCustomerOwnerInput } from "@contracts/customerOwner";
 import { transferCustomerOwner } from "../application/customer/transferOwner";
+import { getContactPrivacyInput, setContactPrivacyInput } from "@contracts/customerContactPrivacy";
+import { getContactPrivacy, setContactPrivacy } from "../application/customer/contactPrivacySettings";
+import { projectGroupContacts } from "../application/customer/contactPrivacyProjection";
 import { TRPCError } from "@trpc/server";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { createRouter, protectedQuery } from "../middleware";
@@ -36,6 +39,12 @@ const MasterFields = z.object({
 const GroupId = z.number().int().positive();
 
 export const customerGroupRouter = createRouter({
+  getContactPrivacy: protectedQuery.input(getContactPrivacyInput)
+    .query(({ ctx, input }) => getContactPrivacy(ctx.user, input.groupId)),
+
+  setContactPrivacy: protectedQuery.input(setContactPrivacyInput)
+    .mutation(({ ctx, input }) => setContactPrivacy(ctx.user, input)),
+
   directory: protectedQuery.query(({ ctx }) => listCustomerDirectory(ctx.user)),
 
   getMaster: protectedQuery
@@ -124,7 +133,7 @@ export const customerGroupRouter = createRouter({
     .query(async ({ input, ctx }) => {
       requireMasterRead(ctx.user, input.groupId);
       const db = getDb();
-      return db
+      const visits = await db
         .select({
           id: customers.id,
           slug: customers.slug,
@@ -141,6 +150,7 @@ export const customerGroupRouter = createRouter({
         .from(customers)
         .where(eq(customers.customerGroupId, input.groupId))
         .orderBy(desc(customers.visitAt), desc(customers.id));
+      return projectGroupContacts(input.groupId, visits);
     }),
 
   getBusinessState: protectedQuery
@@ -161,12 +171,12 @@ export const customerGroupRouter = createRouter({
         .where(eq(businessStateHistory.customerGroupId, input.groupId))
         .orderBy(desc(businessStateHistory.createdAt))
         .limit(20);
-      return {
+      return projectGroupContacts(input.groupId, {
         ...groups[0],
         currentStageId: latest?.stageId ?? null,
         canWrite: await canWriteCustomerGroup(ctx.user, input.groupId),
         history,
-      };
+      });
     }),
 
   setStage: protectedQuery

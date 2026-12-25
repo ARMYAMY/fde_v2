@@ -131,6 +131,24 @@ describe("candidate source with the shared dialog and citation rule", () => {
     expect(readSource).not.toHaveBeenCalled();
   });
 
+  it("hides source lookup for an anonymized quote rather than reusing its original offsets", async () => {
+    const quote = "陈明远确认需求范围。", content = `合成前言\n${quote}\n结束`;
+    const original = citation(content, quote);
+    const readSource = vi.fn<SourceReader>().mockResolvedValue({ version: 3, fileName: "合成原稿.txt", content });
+    await render({ ...original, quote: "陈**确认需求范围。", anonymized: true }, readSource);
+    expect(host.textContent).toBe("该引文包含已匿名姓名，原文定位已隐藏。");
+    expect(host.querySelector("button")).toBeNull();
+    expect(sourceRegion()).toBeNull();
+    expect(document.querySelector("mark")).toBeNull();
+    expect(readSource).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain(quote);
+
+    await render(original, readSource);
+    await click(button("查看原文"));
+    expect(readSource.mock.calls).toEqual([[3]]);
+    expect(sourceRegion()?.querySelector("mark")?.textContent).toBe(quote);
+  });
+
   it.each([
     ["FORBIDDEN", "你没有权限查看此材料的原文。"],
     ["NOT_FOUND", "此引文对应的材料版本不可用。"],

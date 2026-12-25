@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
 
@@ -55,10 +56,16 @@ const aiStakeholder = {
 
 describe("customer.update 关键人标签映射", () => {
   it("保存手动新增标签并保持 AI 结构兼容，读取时三类标签均在", async () => {
-    const { api } = createCaller("stakeholder-owner");
+    const { api, user } = createCaller("stakeholder-owner");
+    const master = await api.customerGroup.createMaster({ name: "合成客户" });
+    const privacy = await api.customerGroup.getContactPrivacy({ groupId: master.id });
+    // This regression checks raw tag compatibility independently of the privacy default.
+    await api.customerGroup.setContactPrivacy({ groupId: master.id, anonymous: false,
+      expectedVersion: privacy.version, expectedOwnerUserId: user.id, operationId: randomUUID() });
     await api.customer.createFromPack({
       slug: "stakeholder-fixture",
       name: "合成客户",
+      customerGroupId: master.id,
       data: { customer_summary: "合成知识包", stakeholders: [aiStakeholder] },
     });
 

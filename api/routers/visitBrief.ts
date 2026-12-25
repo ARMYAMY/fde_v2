@@ -7,6 +7,7 @@ import { enqueueAnalysis } from "../services/analysisWorker";
 import { retryFailedTask } from "../services/analysisTaskLifecycle";
 import { assertVisitAiAnalysisEnabled } from "../services/featureFlags";
 import { withCustomerMutation, requireGroupChildWrite } from "../services/customerPolicy";
+import { assertUnmaskedGroupWrite, projectGroupContacts } from "../application/customer/contactPrivacyProjection";
 
 export const visitBriefRouter = createRouter({
   // ── 生成简报（异步任务）──
@@ -59,14 +60,14 @@ export const visitBriefRouter = createRouter({
         .limit(1);
       const b = rows[0];
       if (!b) return { found: false as const };
-      return {
+      return projectGroupContacts(input.customerGroupId, {
         found: true as const,
         id: b.id,
         version: b.version,
         brief: b.briefJson,
         notes: b.notes,
         createdAt: b.createdAt,
-      };
+      });
     }),
 
   // ── 历史版本 ──
@@ -91,12 +92,13 @@ export const visitBriefRouter = createRouter({
     .input(z.object({ briefId: z.number().int(), notes: z.string() }))
     .mutation(({ input, ctx }) => withCustomerMutation(db => {
       const rows = db
-        .select({ customerGroupId: visitBriefs.customerGroupId })
+        .select({ customerGroupId: visitBriefs.customerGroupId, notes: visitBriefs.notes })
         .from(visitBriefs)
         .where(eq(visitBriefs.id, input.briefId))
         .limit(1).all();
       if (!rows[0]) throw new Error("简报不存在");
       requireGroupChildWrite(db, ctx.user, rows[0].customerGroupId, "只能修改自己负责的客户简报");
+      assertUnmaskedGroupWrite(rows[0].customerGroupId, input.notes, rows[0].notes);
       db.update(visitBriefs).set({ notes: input.notes }).where(eq(visitBriefs.id, input.briefId)).run();
       return { success: true };
     })),

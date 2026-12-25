@@ -5,6 +5,7 @@ import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicInd
 import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, readMasterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
 import { canWriteCustomerGroupIn, CUSTOMER_GROUP_WRITABLE_ROLES } from "../../services/customerPolicy";
 import { getDb, type AppDatabase } from "../../queries/connection";
+import { createContactPrivacyProjection } from "./contactPrivacyProjection";
 
 function denyMaster(): never {
   throw new TRPCError({ code: "FORBIDDEN", message: "暂无该客户主档的查看权限" });
@@ -48,6 +49,9 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
   const { group, profile } = header;
   const canWrite = authorize(actor, header);
   const visits = masterVisits(group.id);
+  const privacy = createContactPrivacyProjection();
+  // Optional for cached older DTOs; current reads stamp and project the same state.
+  const stamp: { contactPrivacy?: ReturnType<typeof privacy.stateForGroup> } = { contactPrivacy: privacy.stateForGroup(group.id) };
   return {
     ...group,
     industry: profile?.industry ?? historicIndustry(visits.find(visit => historicIndustry(visit.industry))?.industry),
@@ -58,7 +62,8 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
     initialFollowerName: profile?.initialFollowerName ?? profile?.initialFollowerUsername ?? null,
     lastVisitAt: visits[0]?.visitAt ?? null,
     canWrite,
-    visits,
+    ...stamp,
+    visits: privacy.forGroup(group.id, visits),
   };
 }
 
@@ -80,6 +85,7 @@ export function directoryAccess(actor: CustomerReader) {
 export function listCustomerDirectory(actor: CustomerReader) {
   const { groups, visits } = directoryData();
   const readable = directoryAccess(actor);
+  const projection = createContactPrivacyProjection();
   const byGroup = new Map<number, typeof visits>();
   for (const visit of visits) {
     if (visit.groupId === null) continue;
@@ -98,12 +104,12 @@ export function listCustomerDirectory(actor: CustomerReader) {
     const visits = byGroup.get(group.id) ?? [];
     const industry = group.industry ?? historicIndustry(visits.find(visit => historicIndustry(visit.industry))?.industry);
     if (!readable(group.id)) return { id: group.id, name: group.name, industry };
-    return {
+    return projection.forGroup(group.id, {
       ...group, industry,
       latestSummary: visits.find(visit => visit.source !== PENDING_VISIT_MATERIALS)?.summary ?? null,
       lastVisitAt: visits[0]?.visitAt ?? null,
       visits,
-    };
+    });
   });
 }
 
@@ -117,14 +123,17 @@ function visitFilter(actor: CustomerReader) {
 }
 
 export function listReadableVisits(actor: CustomerReader) {
-  return visitListRows().filter(visitFilter(actor)).map(({ customerGroupId: _groupId, ...visit }) => visit);
+  const projection = createContactPrivacyProjection();
+  return visitListRows().filter(visitFilter(actor))
+    .map(({ customerGroupId: _groupId, ...visit }) => projection.forVisit(visit.id, visit));
 }
 
 export function readVisitsByName(actor: CustomerReader, name: string) {
   const rows = visitsByName(name);
   const allowed = rows.filter(visitFilter(actor));
   if (rows.length && !allowed.length) denyMaster();
-  return allowed;
+  const projection = createContactPrivacyProjection();
+  return allowed.map(visit => projection.forVisit(visit.id, visit));
 }
 
 function checkVisit(actor: CustomerReader, visit: VisitIdentity) {
@@ -135,7 +144,7 @@ function checkVisit(actor: CustomerReader, visit: VisitIdentity) {
 export function readVisitBySlug(actor: CustomerReader, slug: string) {
   const visit = visitBySlug(slug);
   if (visit) checkVisit(actor, visit);
-  return visit ?? null;
+  return visit ? createContactPrivacyProjection().forVisit(visit.id, visit) : null;
 }
 
 export function requireVisitRead(actor: CustomerReader, id: number) {

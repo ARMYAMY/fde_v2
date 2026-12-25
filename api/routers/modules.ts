@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
+import { assertUnmaskedChildWrite, createContactPrivacyProjection } from "../application/customer/contactPrivacyProjection";
 import {
   pocScenarios,
   painPoints,
@@ -18,27 +19,34 @@ import {
   requireCustomerWrite,
 } from "../services/customerPolicy";
 
+function projectModuleRows<T extends { customerId: number }>(rows: T[]) {
+  const privacy = createContactPrivacyProjection();
+  return rows.map(row => privacy.forVisit(row.customerId, row));
+}
+
 // ── POC Scenarios Router ────────────────────────────────
 
 export const pocScenarioRouter = createRouter({
   list: protectedQuery
     .query(async () => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(pocScenarios)
         .orderBy(pocScenarios.name);
+      return projectModuleRows(rows);
     }),
 
   listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(pocScenarios)
         .where(eq(pocScenarios.customerId, input.customerId))
         .orderBy(pocScenarios.name);
+      return projectModuleRows(rows);
     }),
 
   create: protectedQuery
@@ -89,6 +97,7 @@ export const pocScenarioRouter = createRouter({
       if (updates.keyPoints !== undefined) updateData.keyPoints = updates.keyPoints;
       if (updates.likelyQuestions !== undefined) updateData.likelyQuestions = updates.likelyQuestions;
       requireCustomerChildWrite(db, ctx.user, pocScenarios, id);
+      assertUnmaskedChildWrite("pocScenarios", id, updateData);
       db.update(pocScenarios).set(updateData).where(eq(pocScenarios.id, id)).run();
       return { success: true };
     })),
@@ -108,18 +117,20 @@ export const painPointRouter = createRouter({
   list: protectedQuery
     .query(async () => {
       const db = getDb();
-      return db.select().from(painPoints).orderBy(painPoints.id);
+      const rows = await db.select().from(painPoints).orderBy(painPoints.id);
+      return projectModuleRows(rows);
     }),
 
   listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(painPoints)
         .where(eq(painPoints.customerId, input.customerId))
         .orderBy(painPoints.id);
+      return projectModuleRows(rows);
     }),
 
   create: protectedQuery
@@ -166,6 +177,7 @@ export const painPointRouter = createRouter({
       if (updates.evidenceQuote !== undefined) updateData.evidenceQuote = updates.evidenceQuote;
       if (updates.evidenceConclusion !== undefined) updateData.evidenceConclusion = updates.evidenceConclusion;
       requireCustomerChildWrite(db, ctx.user, painPoints, id);
+      assertUnmaskedChildWrite("painPoints", id, updateData);
       db.update(painPoints).set(updateData).where(eq(painPoints.id, id)).run();
       return { success: true };
     })),
@@ -185,18 +197,20 @@ export const aiOpportunityRouter = createRouter({
   list: protectedQuery
     .query(async () => {
       const db = getDb();
-      return db.select().from(aiOpportunities).orderBy(aiOpportunities.priority);
+      const rows = await db.select().from(aiOpportunities).orderBy(aiOpportunities.priority);
+      return projectModuleRows(rows);
     }),
 
   listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(aiOpportunities)
         .where(eq(aiOpportunities.customerId, input.customerId))
         .orderBy(aiOpportunities.priority);
+      return projectModuleRows(rows);
     }),
 
   create: protectedQuery
@@ -247,6 +261,7 @@ export const aiOpportunityRouter = createRouter({
       if (updates.difficulty !== undefined) updateData.difficulty = updates.difficulty;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
       requireCustomerChildWrite(db, ctx.user, aiOpportunities, id);
+      assertUnmaskedChildWrite("aiOpportunities", id, updateData);
       db.update(aiOpportunities).set(updateData).where(eq(aiOpportunities.id, id)).run();
       return { success: true };
     })),
@@ -266,18 +281,20 @@ export const talkTrackRouter = createRouter({
   list: protectedQuery
     .query(async () => {
       const db = getDb();
-      return db.select().from(talkTracks).orderBy(talkTracks.id);
+      const rows = await db.select().from(talkTracks).orderBy(talkTracks.id);
+      return projectModuleRows(rows);
     }),
 
   listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(talkTracks)
         .where(eq(talkTracks.customerId, input.customerId))
         .orderBy(talkTracks.id);
+      return projectModuleRows(rows);
     }),
 
   create: protectedQuery
@@ -324,6 +341,7 @@ export const talkTrackRouter = createRouter({
       if (updates.intent !== undefined) updateData.intent = updates.intent;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
       requireCustomerChildWrite(db, ctx.user, talkTracks, id);
+      assertUnmaskedChildWrite("talkTracks", id, updateData);
       db.update(talkTracks).set(updateData).where(eq(talkTracks.id, id)).run();
       return { success: true };
     })),
@@ -343,18 +361,20 @@ export const faqItemRouter = createRouter({
   list: protectedQuery
     .query(async () => {
       const db = getDb();
-      return db.select().from(faqItems).orderBy(faqItems.id);
+      const rows = await db.select().from(faqItems).orderBy(faqItems.id);
+      return projectModuleRows(rows);
     }),
 
   listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(faqItems)
         .where(eq(faqItems.customerId, input.customerId))
         .orderBy(faqItems.id);
+      return projectModuleRows(rows);
     }),
 
   create: protectedQuery
@@ -398,6 +418,7 @@ export const faqItemRouter = createRouter({
       if (updates.needsInternalConfirmation !== undefined)
         updateData.needsInternalConfirmation = updates.needsInternalConfirmation ? 1 : 0;
       requireCustomerChildWrite(db, ctx.user, faqItems, id);
+      assertUnmaskedChildWrite("faqItems", id, updateData);
       db.update(faqItems).set(updateData).where(eq(faqItems.id, id)).run();
       return { success: true };
     })),
@@ -417,18 +438,20 @@ export const riskItemRouter = createRouter({
   list: protectedQuery
     .query(async () => {
       const db = getDb();
-      return db.select().from(riskItems).orderBy(riskItems.id);
+      const rows = await db.select().from(riskItems).orderBy(riskItems.id);
+      return projectModuleRows(rows);
     }),
 
   listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(riskItems)
         .where(eq(riskItems.customerId, input.customerId))
         .orderBy(riskItems.id);
+      return projectModuleRows(rows);
     }),
 
   create: protectedQuery
@@ -471,6 +494,7 @@ export const riskItemRouter = createRouter({
       if (updates.category !== undefined) updateData.category = updates.category;
       if (updates.mitigation !== undefined) updateData.mitigation = updates.mitigation;
       requireCustomerChildWrite(db, ctx.user, riskItems, id);
+      assertUnmaskedChildWrite("riskItems", id, updateData);
       db.update(riskItems).set(updateData).where(eq(riskItems.id, id)).run();
       return { success: true };
     })),
@@ -490,18 +514,20 @@ export const stakeholderRouter = createRouter({
   list: protectedQuery
     .query(async () => {
       const db = getDb();
-      return db.select().from(stakeholders).orderBy(stakeholders.id);
+      const rows = await db.select().from(stakeholders).orderBy(stakeholders.id);
+      return projectModuleRows(rows);
     }),
 
   listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(stakeholders)
         .where(eq(stakeholders.customerId, input.customerId))
         .orderBy(stakeholders.id);
+      return projectModuleRows(rows);
     }),
 
   create: protectedQuery
@@ -552,6 +578,7 @@ export const stakeholderRouter = createRouter({
       if (updates.concerns !== undefined) updateData.concerns = updates.concerns;
       if (updates.evidenceQuote !== undefined) updateData.evidenceQuote = updates.evidenceQuote;
       requireCustomerChildWrite(db, ctx.user, stakeholders, id);
+      assertUnmaskedChildWrite("stakeholders", id, updateData);
       db.update(stakeholders).set(updateData).where(eq(stakeholders.id, id)).run();
       return { success: true };
     })),
@@ -571,18 +598,20 @@ export const openQuestionRouter = createRouter({
   list: protectedQuery
     .query(async () => {
       const db = getDb();
-      return db.select().from(openQuestions).orderBy(openQuestions.id);
+      const rows = await db.select().from(openQuestions).orderBy(openQuestions.id);
+      return projectModuleRows(rows);
     }),
 
   listByCustomer: protectedQuery
     .input(z.object({ customerId: z.number() }))
     .query(async ({ input }) => {
       const db = getDb();
-      return db
+      const rows = await db
         .select()
         .from(openQuestions)
         .where(eq(openQuestions.customerId, input.customerId))
         .orderBy(openQuestions.id);
+      return projectModuleRows(rows);
     }),
 
   create: protectedQuery
@@ -613,6 +642,7 @@ export const openQuestionRouter = createRouter({
       const updateData: Record<string, unknown> = {};
       if (updates.question !== undefined) updateData.question = updates.question;
       requireCustomerChildWrite(db, ctx.user, openQuestions, id);
+      assertUnmaskedChildWrite("openQuestions", id, updateData);
       db.update(openQuestions).set(updateData).where(eq(openQuestions.id, id)).run();
       return { success: true };
     })),

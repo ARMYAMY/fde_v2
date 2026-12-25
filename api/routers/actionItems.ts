@@ -19,6 +19,7 @@ import {
   taskOverdueDays,
 } from "../services/actionItemPolicy";
 import { updateActionItemDetails } from "../application/customer/actionItemDetails";
+import { assertUnmaskedGroupWrite, createContactPrivacyProjection, projectGroupContacts } from "../application/customer/contactPrivacyProjection";
 
 const PrioritySchema = z.enum(["high", "medium", "normal"]);
 const GroupRoleSchema = z.enum(["sales", "technical", "project_manager"]);
@@ -56,7 +57,8 @@ async function enrichItems(rows: ActionItemRow[]) {
   ]);
   const userMap = new Map(allUsers.map((user) => [user.id, user]));
   const groupMap = new Map(allGroups.map((group) => [group.id, group.name]));
-  return rows.map((row) => ({
+  const privacy = createContactPrivacyProjection();
+  return rows.map((row) => privacy.forGroup(row.customerGroupId, {
     ...row,
     overdueDays: taskOverdueDays(row.dueDate, row.status),
     customerGroupName: groupMap.get(row.customerGroupId) ?? "未知客户",
@@ -71,7 +73,7 @@ async function enrichItems(rows: ActionItemRow[]) {
 
 export const actionItemRouter = createRouter({
   confirmedArchive: protectedQuery.input(customerCommitmentArchiveInput)
-    .query(({ input, ctx }) => readCustomerCommitmentArchive(ctx.user, input)),
+    .query(async ({ input, ctx }) => projectGroupContacts(input.groupId, await readCustomerCommitmentArchive(ctx.user, input))),
   commitmentSource: protectedQuery.input(commitmentSourceInput)
     .query(({ input, ctx }) => readCommitmentSource(ctx.user, input)),
   listAssignableUsers: protectedQuery.query(async () => {
@@ -173,6 +175,7 @@ export const actionItemRouter = createRouter({
       const db = getDb();
       const item = await getItemOrThrow(input.itemId);
       assertManagePermission(ctx.user, item);
+      assertUnmaskedGroupWrite(item.customerGroupId, input, item);
       const assignee = await db
         .select({ id: users.id, status: users.status })
         .from(users)
@@ -413,17 +416,19 @@ export const actionItemRouter = createRouter({
         .from(actionItemEvents)
         .where(eq(actionItemEvents.actionItemId, input.itemId))
         .orderBy(desc(actionItemEvents.createdAt));
+      if (!events.length) return [];
+      const item = await getItemOrThrow(input.itemId);
       const people = await db
         .select({ id: users.id, username: users.username, displayName: users.displayName })
         .from(users);
       const userMap = new Map(people.map((user) => [user.id, user]));
-      return events.map((event) => ({
+      return projectGroupContacts(item.customerGroupId, events.map((event) => ({
         ...event,
         createdByName:
           userMap.get(event.createdBy)?.displayName ||
           userMap.get(event.createdBy)?.username ||
           "未知用户",
-      }));
+      })));
     }),
 
   listGroupRoles: protectedQuery
