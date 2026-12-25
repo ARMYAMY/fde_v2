@@ -1,3 +1,4 @@
+import { availableObject } from "../access/grants";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { sql, asc, desc, eq, isNull, and, inArray } from "drizzle-orm";
 import { normalizeCustomerGroupName } from "../../customerGroupIdentity";
@@ -30,6 +31,7 @@ export function directoryData() {
     industry: customerMasterProfiles.industry,
   }).from(customerGroups)
     .leftJoin(customerMasterProfiles, eq(customerMasterProfiles.customerGroupId, customerGroups.id))
+    .where(availableObject("customer", customerGroups.id))
     .orderBy(asc(customerGroups.name)).all();
   const visits = db.select({
     id: customers.id,
@@ -55,16 +57,16 @@ export function masterHeader(key: { groupId: number } | { name: string }) {
 
 export function readMasterHeader(
   key: { groupId: number } | { name: string },
-  db: Pick<AppDatabase, "select"> = getDb(),
+  db: Pick<AppDatabase, "select" | "get"> = getDb(),
 ) {
   // 名称入口历史上定位拜访。即使旧名被另一个主档采用，仍先沿原拜访关联读取。
   const legacyVisit = "name" in key ? db.select({ groupId: customers.customerGroupId })
     .from(customers).where(eq(customers.name, key.name)).orderBy(...byVisitDate).get() : null;
   const groupId = "groupId" in key ? key.groupId : legacyVisit?.groupId ?? null;
   const group = db.select({ id: customerGroups.id, name: customerGroups.name })
-    .from(customerGroups).where(groupId !== null
+    .from(customerGroups).where(and(availableObject("customer", customerGroups.id, db), groupId !== null
       ? eq(customerGroups.id, groupId)
-      : eq(customerGroups.normalizedName, normalizeCustomerGroupName("name" in key ? key.name : ""))).get();
+      : eq(customerGroups.normalizedName, normalizeCustomerGroupName("name" in key ? key.name : "")))).get();
   if (!group) return null;
   const profile = db.select({
     industry: customerMasterProfiles.industry,
@@ -136,4 +138,25 @@ export function visitBySlug(slug: string) {
 export function visitById(id: number) {
   return getDb().select({ customerGroupId: customers.customerGroupId, userId: customers.userId })
     .from(customers).where(eq(customers.id, id)).get();
+}
+
+export function customerPickerRows() {
+    const db = getDb();
+    db.transaction(linkLegacyCustomerVisits, { behavior: "immediate" });
+    // 口径：v2.1 中一行 customers 就是一次真实拜访（每行有独立 visit_at / 原稿 /
+    // 拜访总结；同次拜访补材料属于同一行的增量，见 #78），没有独立的 visits 表。
+    // 用显式 LEFT JOIN + GROUP BY 计数：不用相关子查询，避免 SQLite 把未限定表名的
+    // "id" 解析成内层 customers.id，导致每组都数到全表客户（#82）。
+    return db
+      .select({
+        id: customerGroups.id,
+        name: customerGroups.name,
+        visitCount: sql<number>`count(${customers.id})`,
+        lastVisitAt: sql<number | null>`max(${customers.visitAt})`,
+      })
+      .from(customerGroups)
+      .leftJoin(customers, eq(customers.customerGroupId, customerGroups.id))
+      .where(availableObject("customer", customerGroups.id))
+      .groupBy(customerGroups.id)
+      .orderBy(desc(customerGroups.updatedAt)).all();
 }

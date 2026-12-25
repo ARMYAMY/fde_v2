@@ -1,8 +1,8 @@
-import { approvedCustomers } from "../../../db/repositories/access/grants";
+import { approvedCustomers, deletedCustomers } from "../../../db/repositories/access/grants";
 import { TRPCError } from "@trpc/server";
 import { PENDING_VISIT_MATERIALS } from "@contracts/visitMaterials";
 import { canMaintainMaster, canReadMaster, canTransferCustomerOwner, historicIndustry, type CustomerReader } from "../../../domain/customer/masterAccess";
-import { visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, readMasterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
+import { customerPickerRows, visitListRows, visitsByName, visitBySlug, visitById, directoryData, masterHeader, readMasterHeader, masterVisits, masterOwners } from "../../../db/repositories/customer/masterRead";
 import { canWriteCustomerGroupIn, CUSTOMER_GROUP_WRITABLE_ROLES } from "../../services/customerPolicy";
 import { getDb, type AppDatabase } from "../../queries/connection";
 
@@ -16,23 +16,25 @@ export function requireMasterRead(actor: CustomerReader, groupId: number) {
   return authorize(actor, header);
 }
 
-export function requireMasterReadIn(actor: CustomerReader, groupId: number, reader: Pick<AppDatabase, "select">) {
+type MasterReader = Pick<AppDatabase, "select" | "get" | "all">;
+
+export function requireMasterReadIn(actor: CustomerReader, groupId: number, reader: MasterReader) {
   const header = readMasterHeader({ groupId }, reader);
   if (!header) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
-  return authorize(actor, header);
+  return authorize(actor, header, reader);
 }
 
 type MasterHeader = NonNullable<ReturnType<typeof masterHeader>>;
 
-function masterAccess(actor: CustomerReader, header: MasterHeader) {
+function masterAccess(actor: CustomerReader, header: MasterHeader, db: MasterReader = getDb()) {
   const { group, profile } = header;
   const follower = profile?.initialFollowerUserId;
-  const canWrite = canMaintainMaster(actor, follower, follower == null && canWriteCustomerGroupIn(actor, group.id, getDb()));
-  return { canWrite, canRead: canReadMaster(group.id, canWrite, canWrite ? undefined : approvedCustomers(actor.id, group.id)) };
+  const canWrite = canMaintainMaster(actor, follower, follower == null && canWriteCustomerGroupIn(actor, group.id, db));
+  return { canWrite, canRead: canReadMaster(group.id, canWrite, canWrite ? undefined : approvedCustomers(actor.id, group.id, db)) };
 }
 
-function authorize(actor: CustomerReader, header: MasterHeader) {
-  const { canWrite, canRead } = masterAccess(actor, header);
+function authorize(actor: CustomerReader, header: MasterHeader, db: MasterReader = getDb()) {
+  const { canWrite, canRead } = masterAccess(actor, header, db);
   if (!canRead) denyMaster();
   return canWrite;
 }
@@ -64,7 +66,8 @@ export function readCustomerMaster(actor: CustomerReader, key: { groupId: number
 
 // Batch lookup mirrors latestVisitForGroup without one database round trip per card.
 export function directoryAccess(actor: CustomerReader) {
-  if (actor.role === "admin") return () => true;
+  const deleted = deletedCustomers();
+  if (actor.role === "admin") return (id: number) => !deleted.has(id);
   const { assignments, profiles, recent } = masterOwners(actor.id, CUSTOMER_GROUP_WRITABLE_ROLES);
   const approved = approvedCustomers(actor.id);
   const assigned = new Set(assignments.map(row => row.groupId));
@@ -73,7 +76,7 @@ export function directoryAccess(actor: CustomerReader) {
   for (const visit of recent) {
     if (visit.groupId !== null && !latest.has(visit.groupId)) latest.set(visit.groupId, visit.userId);
   }
-  return (id: number) => canReadMaster(id, canMaintainMaster(actor, followers.get(id),
+  return (id: number) => !deleted.has(id) && canReadMaster(id, canMaintainMaster(actor, followers.get(id),
     assigned.has(id) || latest.get(id) === actor.id), approved);
 }
 
@@ -142,4 +145,11 @@ export function requireVisitRead(actor: CustomerReader, id: number) {
   const visit = visitById(id);
   if (!visit) throw new TRPCError({ code: "NOT_FOUND", message: "拜访不存在" });
   checkVisit(actor, visit);
+}
+
+export function customerPicker(actor: CustomerReader) {
+  const groups = customerPickerRows();
+  const readable = directoryAccess(actor);
+  return groups.map((group): { id: number; name: string; visitCount?: number; lastVisitAt?: number | null } =>
+    readable(group.id) ? group : { id: group.id, name: group.name });
 }

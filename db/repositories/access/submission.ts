@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { availableObject } from "./grants";
+import { and, eq } from "drizzle-orm";
 import type { AccessSubmission } from "@contracts/accessSubmission";
 import { getDb, getSqliteClient } from "../../../api/queries/connection";
 import { customerGroups, users } from "../../schema";
@@ -13,7 +14,7 @@ export function currentApplicant(id: number) {
 }
 
 export function customerExists(id: number) {
-  return Boolean(getDb().select({ id: customerGroups.id }).from(customerGroups).where(eq(customerGroups.id, id)).get());
+  return Boolean(getDb().select({ id: customerGroups.id }).from(customerGroups).where(and(eq(customerGroups.id, id), availableObject("customer", customerGroups.id))).get());
 }
 
 export function savePendingRequest(userId: number, input: AccessSubmission) {
