@@ -21,7 +21,7 @@ async function setAnonymous(page: Page, groupId: number, anonymous: boolean) {
 }
 
 for (const width of [1440, 390]) {
-  test(`canceling the privacy warning preserves unsaved POC and pain edits at ${width}px`, async ({ page }, testInfo) => {
+  test(`privacy confirmation preserves canceled drafts and clears confirmed edits at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -76,11 +76,36 @@ for (const width of [1440, 390]) {
     expect(await owner.customerGroup.getContactPrivacy.query({ groupId })).toEqual(before);
     await pains.getByRole('button', { name: '取消', exact: true }).click();
 
+    await page.getByRole('tab', { name: '一分钟速览', exact: true }).click();
+    const brief = page.getByRole('tabpanel', { name: '一分钟速览', exact: true });
+    await brief.getByRole('button', { name: '编辑', exact: true }).click();
+    await expect(brief.getByRole('textbox')).toHaveValue('陈明远确认试点范围');
+    await brief.getByRole('textbox').fill('陈明远尚未保存的速览修改');
+    await settings.getByRole('button', { name: '保存姓名设置', exact: true }).click();
+    await warning.getByRole('button', { name: '返回处理编辑', exact: true }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(brief.getByRole('textbox')).toHaveValue('陈明远尚未保存的速览修改');
+    expect(privacyWrites).toBe(0);
+    expect(await owner.customerGroup.getContactPrivacy.query({ groupId })).toEqual(before);
+
     await setAnonymous(page, groupId, true);
     expect(privacyWrites).toBe(1);
+    await expect(brief.getByRole('textbox')).toHaveCount(0);
+    await expect(brief).toContainText('陈**确认试点范围');
+    await expect(brief).not.toContainText('陈明远');
+    await expect(brief).not.toContainText('尚未保存的速览修改');
+    await brief.getByRole('button', { name: '编辑', exact: true }).click();
+    await expect(brief.getByRole('textbox')).toHaveValue('陈**确认试点范围');
+    await testInfo.attach(`contact-privacy-cleared-brief-${width}`, { body: await page.screenshot({ type: 'jpeg', quality: 50 }), contentType: 'image/jpeg' });
+    await brief.getByRole('button', { name: '取消', exact: true }).click();
     expect(await owner.pocScenario.listByCustomer.query({ customerId: saved.customerId })).toHaveLength(0);
     expect(await owner.painPoint.listByCustomer.query({ customerId: saved.customerId })).toMatchObject([{ pain: '原先保存的痛点', impact: '原先保存的影响' }]);
     expect(JSON.stringify(await owner.customerGroup.getMaster.query({ groupId }))).not.toContain('陈明远');
+    await setAnonymous(page, groupId, false);
+    const restored = (await owner.customerGroup.getMaster.query({ groupId }))?.visits.find(visit => visit.id === saved.customerId);
+    expect(restored?.summary).toBe('陈明远确认试点范围');
+    expect(restored?.data).not.toHaveProperty('one_minute_brief');
+    expect(privacyWrites).toBe(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(errors).toEqual([]);
   });
