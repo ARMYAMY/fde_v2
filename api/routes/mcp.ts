@@ -5,8 +5,12 @@ import { AgentInputError, agentErrorStatus } from "../services/quoteAgentTools";
 import { createToolRegistry } from "../application/mcp/tool";
 import { quoteTools } from "../application/mcp/quoteTools";
 import { projectTools } from "../application/mcp/projectTools";
+import { redeemProjectFile } from "./mcpDownload";
 
-type AgentEnv = { Bindings: HttpBindings; Variables: { principal: AgentPrincipal } };
+export type AgentEnv = { Bindings: HttpBindings; Variables: {
+  principal: AgentPrincipal;
+  resolveCurrent: () => AgentPrincipal | null;
+} };
 const registry = createToolRegistry([...quoteTools, ...projectTools]);
 
 function publicOrigin(c: Context<AgentEnv>) {
@@ -55,7 +59,8 @@ export const mcpRoutes = new Hono<AgentEnv>();
 mcpRoutes.use("*", async (c, next) => {
   const token = (c.req.header("authorization") ?? "").match(/^Bearer\s+(.+)$/i)?.[1];
   c.header("Cache-Control", "no-store");
-  const principal = token ? resolveAgentToken(token) : null;
+  const resolveCurrent = () => token ? resolveAgentToken(token) : null;
+  const principal = resolveCurrent();
   if (!principal) {
     return c.json(
       { error: "Unauthorized", message: "缺少有效的 Agent 访问令牌。请在「系统设置 → 个人设置 → Agent 接入」创建 PAT，并以 Authorization: Bearer <token> 调用。" },
@@ -64,9 +69,11 @@ mcpRoutes.use("*", async (c, next) => {
     );
   }
   c.set("principal", principal);
+  c.set("resolveCurrent", resolveCurrent);
   await next();
 });
 
+mcpRoutes.post("/project-files/redeem", redeemProjectFile);
 mcpRoutes.get("/tools", c => c.json({ tools: registry.list(c.get("principal"), "rest") }));
 mcpRoutes.get("/baselines", rest("list_quote_baselines", c => c.req.query()));
 mcpRoutes.post("/simulate", rest("simulate_quote_margin"));
@@ -122,7 +129,7 @@ mcpRoutes.post("/rpc", async c => {
       const name = request.params?.name;
       const args = request.params?.arguments === undefined ? {} : request.params.arguments;
       try {
-        const result = await registry.call(c.get("principal"), "rpc", name, args);
+        const result = await registry.call(c.get("principal"), "rpc", name, args, c.get("resolveCurrent"));
         const payload = name === "create_quote_draft" ? preview(c, result, true) : result;
         return reply({ content: [{ type: "text", text: JSON.stringify(payload, null, 2) }], isError: false });
       } catch (error) {

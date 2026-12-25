@@ -18,6 +18,8 @@ export const env = {
   appId: envVar("APP_ID"),
   isProduction: process.env.NODE_ENV === "production",
   databaseUrl: envVar("DATABASE_URL"),
+  // Single-process tickets require explicit deployment opt-in, even in development.
+  featureProjectMcpDownload: envVar("FEATURE_PROJECT_MCP_DOWNLOAD") === "true",
   visitAiAnalysisEnabled: resolveVisitAiAnalysisEnabled(
     process.env.VISIT_AI_ANALYSIS_ENABLED,
     process.env.NODE_ENV === "production"

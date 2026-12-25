@@ -8,7 +8,7 @@ describe("Agent client configuration", () => {
   it("generates Codex remote HTTP TOML using an environment token", () => {
     const config = quoteAgentConfig("codex", origin + "/");
     expect(config.label).toContain(".codex/config.toml");
-    expect(config.text).toBe('[mcp_servers.fde_quote]\nurl = "https://quote.example:33828/api/mcp/rpc"\nbearer_token_env_var = "FDE_QUOTE_TOKEN"');
+    expect(config.text).toBe('[mcp_servers.fde_quote]\nurl = "https://quote.example:33828/api/mcp/rpc"\nbearer_token_env_var = "FDE_QUOTE_TOKEN"\ndisabled_tools = ["download_project_file"]');
   });
   it("preserves the literal Hermes environment reference and YAML nesting", () => {
     const config = quoteAgentConfig("hermes", origin);
