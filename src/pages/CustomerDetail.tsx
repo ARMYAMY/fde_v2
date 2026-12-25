@@ -4,6 +4,7 @@ import { newVisitPath } from '@/features/knowledge-pack/newVisitContext';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
 import VisitMaterialBatches from '@/components/customer/VisitMaterialBatches';
 import CustomerCommitmentArchive from '@/features/customer/CustomerCommitmentArchive';
+import { ArchiveEntry } from '@/features/knowledge-pack/ArchiveEntry';
 import VisitBriefDrawer from '@/components/VisitBriefDrawer';
 import LegacyRecordsDrawer from '@/components/LegacyRecordsDrawer';
 import {
@@ -411,6 +412,8 @@ export default function CustomerDetail() {
           </div> : undefined}
         archive={
         <SectionCard title="累积判断">
+          {master?.canWrite && user && <ArchiveEntry kind="snapshot" key={user.id+":"+master.id}
+            actorId={user.id} customerGroupId={master.id}/>}
           {master ? <CustomerCommitmentArchive groupId={master.id} />
             : <p className="text-sm text-zinc-500">此历史客户尚未关联主档，请从各次沟通查看资料。</p>}
         </SectionCard>

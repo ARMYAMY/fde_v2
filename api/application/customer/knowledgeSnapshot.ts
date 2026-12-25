@@ -69,7 +69,10 @@ function readIn(tx:AppTransaction, actor:CustomerActor, groupId:number) {
 }
 
 export function knowledgeSnapshot(actor:CustomerActor, groupId:number) {
-  return getDb().transaction(tx => readIn(tx,actor,groupId).snapshot);
+  return getDb().transaction(tx => knowledgeSnapshotIn(tx,actor,groupId));
+}
+export function knowledgeSnapshotIn(tx:AppTransaction, actor:CustomerActor, groupId:number) {
+  return readIn(tx,actor,groupId).snapshot;
 }
 
 // Internal only. The outer caller supplies the frozen candidate bindings after review authorization.

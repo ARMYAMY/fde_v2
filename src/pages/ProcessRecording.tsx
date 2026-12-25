@@ -1,7 +1,10 @@
+import { VisitArchive } from "@/features/knowledge-pack/VisitArchive";
+import { projectSuggestions, projectPayload } from "@/features/knowledge-pack/projectSuggestions";
+import { ScopePicker, ProjectReview, type Workspace } from "@/features/knowledge-pack/ProjectReview";
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Link, parsePath, useLocation } from 'react-router';
 import {
-  ArrowLeft,
+
   Upload,
   Mic,
   FileText,
@@ -29,8 +32,12 @@ import { useAuth } from '@/hooks/useAuth';
 import { useAiServiceStatus } from '@/hooks/useAiServiceStatus';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { GameIcon } from "@/components/icons/GameIcon";
-import { presetIconSvg } from "@/components/icons/presetIcons";
+import { IntakeWorkspace } from "@/features/knowledge-pack/IntakeWorkspace";
+import { IntakeHeader } from "@/features/knowledge-pack/IntakeHeader";
+import { Completion } from "@/features/knowledge-pack/Completion";
+import { SampleReview } from "@/features/knowledge-pack/SampleReview";
+import { SupplementLink } from "@/features/knowledge-pack/SupplementLink";
+import { ArchiveEntry } from "@/features/knowledge-pack/ArchiveEntry";
 import { findProjectDetailTab } from '@/components/project/projectDetailTabs';
 import { createBusinessId } from '@/lib/businessId';
 import { MAX_VISIT_MATERIAL_LENGTH } from '@contracts/visitMaterials';
@@ -100,7 +107,13 @@ export default function ProcessRecording() {
   const newContext = parseNewVisitContext(search);
   if (newContext === 'invalid' || (newContext && context)) return <main className="p-6"><p role="alert">新拜访客户引用无效，请从客户详情重新进入。</p><Link to="/customers">返回客户总览</Link></main>;
   if (context === 'invalid') return <main className="p-6"><p role="alert">原拜访材料引用不完整或无效，请从客户沟通记录重新进入。不会改为新建拜访。</p><Link to="/customers">返回客户总览</Link></main>;
-  return context ? <ExistingVisitRecording context={context} /> : <NewVisitRecording key={`${user?.id ?? 0}:${location.key ?? 'direct'}:${search}`} context={newContext} />;
+  if (context) return <>
+    <ExistingVisitRecording context={context} />
+    {user && context.kind==="review" && context.taskId && context.resultId &&
+      <div className="kp-workspace"><ArchiveEntry key={user.id+":"+search} kind="review" actorId={user.id}
+        source={{...context.ref,taskId:context.taskId,summaryId:context.resultId}}/></div>}
+  </>;
+  return <NewVisitRecording key={`${user?.id ?? 0}:${location.key ?? 'direct'}:${search}`} context={newContext} />;
 }
 
 function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
@@ -150,6 +163,17 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   const packSaveInFlight = useRef(false);
   const [reviewDraftSaveFailed, setReviewDraftSaveFailed] = useState(false);
   const utils = trpc.useUtils();
+  const workspace = state.workspace ?? {};
+  const projectMode = workspace.scope === "both" || workspace.scope === "project";
+  const onlyProject = workspace.scope === "project";
+  const projectReady = !projectMode || (!!workspace.projectName?.trim() &&
+    (!onlyProject || !!state.customerGroupId) && (!workspace.target || workspace.target.customerGroupId === state.customerGroupId));
+  const receipt = workspace.receipt;
+  const [sample,setSample] = useState(false);
+  const [draftEpoch,setDraftEpoch] = useState(0);
+  const materialText = [state.mode === "audio" ? state.transcript?.text : state.textInput,workspace.supplement]
+    .filter(part=>part?.trim()).join("\n\n");
+  const patchWorkspace = (patch: Workspace) => update({ workspace: { ...workspace, ...patch } });
 
   const createFromPack = trpc.customer.createFromPack.useMutation({
     onSuccess: () => {
@@ -178,6 +202,8 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
 
   const textFiles = useTextFiles(bootState.state, input => update({ ...input, file: null, audioStorageId: null, audioFileInfo: null }), userId);
   const replaceDraft = (draft: ProcessState) => {
+    setSample(false);
+    setDraftEpoch(epoch=>epoch+1);
     draftGeneration.current++;
     transcribeAbortRef.current?.abort();
     abortRef.current?.abort();
@@ -239,7 +265,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     }
     const audioStorageId = createBusinessId();
     const audioFileInfo = { name: file.name, size: file.size, lastModified: file.lastModified };
-    const pending = { ...state, file, audioStorageId, audioFileInfo, error: '' };
+    const pending = { ...state, mode:"audio" as const, file, audioStorageId, audioFileInfo, error: '' };
     if (!persistDraft(userId, pending)) {
       setCancelNotice('浏览器无法保存新的音频选择，当前草稿和原音频已保留。请释放存储空间后重新选择。');
       return;
@@ -282,6 +308,18 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
 
   const handleTextFileSelect = (files: File[]) => {
     if (!transitionLock.current && !materialSaveInFlight.current && !packSaveInFlight.current) textFiles.append(files);
+  };
+
+  const chooseMaterials = (files:File[]) => {
+    if (!files.length || transitionLock.current || saving) return;
+    const audio = files.filter(file=>/\.(wav|mp3|ogg|flac|aac|m4a|mp4|webm)$/i.test(file.name));
+    if (state.file || state.transcript || (audio.length && (files.length!==1 || state.textFiles.length))) {
+      update({error:"当前支持多份文字或单份录音。请先移除原材料，或将转写结果转为文字。"});
+      return;
+    }
+    if (audio.length) { void handleAudioFileSelect(audio[0]); return; }
+    if (state.mode!=="text") switchMode("text");
+    handleTextFileSelect(files);
   };
 
   const handleTextDrop = (e: React.DragEvent) => {
@@ -346,15 +384,13 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   const handleProcess = async () => {
     if (transitionLock.current) return;
     if (state.mode === 'text' && state.textFileStatus !== null) return;
-    if (state.mode === 'text' && state.textInput.length > MAX_VISIT_MATERIAL_LENGTH) {
+    if (materialText.length > MAX_VISIT_MATERIAL_LENGTH) {
       update({ error: '正文超过长度限制，请缩短后再生成。' });
       return;
     }
-    const transcriptText = state.mode === 'audio'
-      ? (state.transcript?.text || '')
-      : state.textInput;
-
-    if (!transcriptText.trim()) {
+    let transcriptText = materialText;
+    if (!projectReady) return update({error:"请核对项目和客户的关联。"});
+    if (!workspace.materials && !transcriptText.trim()) {
       update({ error: state.mode === 'audio' ? '请先完成语音转写。' : '请输入或上传转写文字内容。' });
       return;
     }
@@ -363,7 +399,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       return;
     }
     // 行业是保存时的必填项；在创建 AbortController、发出模型请求前拦截，避免生成后才要求补填。
-    if (!state.customerIndustry.trim()) {
+    if (!onlyProject && !state.customerIndustry.trim()) {
       update({ error: '请选择客户行业。' });
       return;
     }
@@ -377,7 +413,17 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     update({ step: 'processing', error: '' });
 
     try {
+      if (workspace.materials) {
+        const {draftId,refs,contentDigest}=workspace.materials;
+        const verified=await utils.client.knowledgePack.materials.analyze.mutate({draftId,refs});
+        if (!currentRequest()) return;
+        controller.signal.throwIfAborted();
+        if (verified.contentDigest!==contentDigest) throw Error("材料已变化，请重新核对");
+        transcriptText=verified.content;
+      }
       const response = await processTranscript(transcriptText, {
+        instruction:workspace.instruction?.trim(),
+        workspace: projectMode ? { projectName: workspace.projectName!, onlyProject } : undefined,
         customerName: state.customerName,
         customerIndustry: state.customerIndustry,
         participants: state.participants,
@@ -389,10 +435,16 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
 
       if (!currentRequest()) return;
       const json = extractJsonFromResponse(response);
+      const pack = reviewRecord(json) ? { ...json } : null;
+      if (projectMode && pack) { delete pack.projectChanges; delete pack.projectItems; }
       update({
+        workspace: projectMode && reviewRecord(json) ? {
+          ...workspace, requestId: createBusinessId(), archive:undefined,
+          ...projectSuggestions(json.projectChanges, transcriptText, workspace.target,json.projectItems),
+        } : { ...workspace, requestId:createBusinessId(), omitted:[], archive:undefined },
         step: 'review',
         rawResponse: response,
-        parsedJson: json,
+        parsedJson: projectMode && pack ? (onlyProject ? {} : pack) : json,
         reviewNumberDrafts: {},
         error: json ? '' : 'AI 返回的内容无法解析为有效 JSON，建议点击“重新处理”重试，或查看原始响应手动处理。',
       });
@@ -423,9 +475,84 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
   // ── Step 3: Save ────────────────────────────────────────
 
   const handleReviewEdit = (parsedJson: object, reviewNumberDrafts: Record<string, string>) => {
-    const edited = { ...state, parsedJson, reviewNumberDrafts };
+    const edited = { ...state, parsedJson, reviewNumberDrafts, workspace:{...workspace,archive:undefined} };
     setReviewDraftSaveFailed(!saveState(edited));
     setState(edited);
+  };
+
+  const lookupSubmission = async () => {
+    const requestId=workspace.requestId;
+    if (!requestId || state.materialSubmissionId!==requestId || transitionLock.current || packSaveInFlight.current) return;
+    packSaveInFlight.current=true;
+    setSaving(true);
+    try {
+      const available=await utils.client.knowledgePack.availability.query();
+      if (!available.review) return update({error:"独立回执尚未启用。可保留当前内容，用原提交号重试保存。"});
+      const saved=await utils.client.knowledgePack.getReceipt.query({requestId});
+      if (!saved) return update({error:"未查到本次提交的回执，请核对后用原提交号重试。"});
+      if (!("submission" in saved) || saved.requestId!==requestId ||
+        (state.customerGroupId!=null && state.customerGroupId!==saved.customerGroupId) ||
+        (workspace.target && saved.projectId!==null && workspace.target.id!==saved.projectId))
+        return update({error:"回执与当前客户或项目不一致，未更改草稿。"});
+      update({step:"saved",error:"",workspace:{...workspace,receipt:{
+        slug:saved.slug,projectId:saved.projectId,customerCount:saved.fields.length,
+        projectCount:saved.itemRefs.length,archiveCount:saved.facts.length,
+      }}});
+      clearSavedState(requestId);
+      void utils.invalidate();
+    } catch {
+      update({error:"暂时无法读取回执，请核对账号和访问权限后重试。"});
+    } finally {
+      packSaveInFlight.current=false;
+      setSaving(false);
+    }
+  };
+
+  const handleAdopt = async () => {
+    if (transitionLock.current || packSaveInFlight.current || !workspace.requestId || !reviewRecord(state.parsedJson)) return;
+    const data = Object.fromEntries(Object.entries(state.parsedJson).filter(([k]) => !workspace.omitted?.includes(k)));
+    const project = projectPayload(workspace,materialText);
+    if (project?.items?.some(item=>!item.text.trim() || (item.kind==="task" && !item.requirement)))
+      return update({error:"请填写选中条目，并为每项任务关联需求。"});
+    const saveVisit = !onlyProject && Object.keys(data).length > 0;
+    if (!saveVisit && !project) return update({ error: "请先选择要采纳的变化" });
+    if (project && Object.values(project.changes).some(v => !v?.trim()))
+      return update({ error: "请填写选中的项目字段，或取消勾选" });
+    const customerGroupId = state.customerGroupId ?? undefined;
+    if (!saveVisit && !customerGroupId) return update({ error: "新项目需要一并采纳新客户信息" });
+    const requestId = workspace.requestId;
+    if (!saveState({...state,materialSubmissionId:requestId})) return update({error:"无法保存提交号，请释放浏览器空间后重试。"});
+    update({materialSubmissionId:requestId});
+    packSaveInFlight.current = true;
+    setSaving(true);
+    try {
+      const text=workspace.materials ? undefined : materialText;
+      const result = await utils.client.knowledgePack.adopt.mutate({
+        requestId:workspace.requestId,customerGroupId,materials:workspace.materials,
+        project:project ? {...project,sourceText:text} : undefined,
+        visit: saveVisit ? {
+          slug: workspace.requestId, customerGroupId, name: state.customerName, industry: state.customerIndustry,
+          summary: typeof data.customer_summary === "string" ? data.customer_summary : "",
+          data, visitNumber: state.visitNumber, visitPurpose: state.visitPurpose,
+          visitAt: state.visitAt ? Math.floor(new Date(state.visitAt).getTime()/1000) : undefined,
+          archive:workspace.archive, participants:state.participants, transcriptText:text,
+          transcriptSource: state.mode === "audio" ? "upload" : "paste",
+        } : undefined,
+      });
+      update({ step: "saved", error: "", workspace: { ...workspace, receipt: {
+        slug: result.slug, projectId: result.projectId,
+        archiveCount:saveVisit ? workspace.archive?.choices.length : undefined,
+        customerCount: saveVisit ? Object.keys(data).length : 0,
+        projectCount: result.itemRefs.length,
+      } } });
+      clearSavedState(requestId);
+      void utils.invalidate();
+    } catch (cause) {
+      update({ error: cause instanceof Error ? cause.message : "采纳失败，请核对后重试" });
+    } finally {
+      packSaveInFlight.current = false;
+      setSaving(false);
+    }
   };
 
   const handleSave = async () => {
@@ -439,45 +566,38 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       update({ error: '请填写第几次拜访' });
       return;
     }
-    const saveId = state.materialSubmissionId ?? createBusinessId();
+    const chosen = Object.fromEntries(Object.entries(state.parsedJson).filter(([key])=>!workspace.omitted?.includes(key)));
+    if (!Object.keys(chosen).length) return update({error:"请先选择要采纳的变化"});
+    const saveId = workspace.requestId ?? state.materialSubmissionId ?? createBusinessId();
     update({ materialSubmissionId: saveId });
     packSaveInFlight.current = true;
     setSaving(true);
 
-    // slug = name-normalized + visitNumber，确保同一客户不同次拜访有不同记录
-    const nameSlug = state.customerName
-      .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-')
-      .replace(/^-|-$/g, '');
-    const slug = `${nameSlug}-visit-${state.visitNumber}`;
-
-    const summary = (state.parsedJson as Record<string, unknown>).customer_summary as string || '';
+    const summary = typeof chosen.customer_summary==="string" ? chosen.customer_summary : "";
 
     // v2.1：取出原稿文本，随材料包一起上传给后端（用于拜访总结/环比分析）
-    const transcriptText = state.mode === 'audio'
-      ? state.transcript?.text || ''
-      : state.textInput;
+    const transcriptText = materialText;
     const visitAtSec = state.visitAt
       ? Math.floor(new Date(state.visitAt).getTime() / 1000)
-      : Math.floor(Date.now() / 1000);
+      : undefined;
 
     try {
       const result = await createFromPack.mutateAsync({
-        slug,
+        slug:saveId, requestId:saveId, archive:workspace.archive,
         name: state.customerName,
         industry: state.customerIndustry || '未知行业',
         summary,
-        data: state.parsedJson as Record<string, unknown>,
+        data: chosen,
         userId: user?.id,
         visitNumber: state.visitNumber,
         visitPurpose: state.visitPurpose,
-        transcriptText: transcriptText.trim() || undefined,
+        participants:state.participants, transcriptText: transcriptText.trim() || undefined,
         transcriptSource: state.mode === 'audio' ? 'upload' : 'paste',
         customerGroupId: state.customerGroupId ?? undefined,
         newCustomerGroupName: state.customerGroupId == null ? state.customerName.trim() : undefined,
         visitAt: visitAtSec,
       });
-      setSavedVisitSlug(slug);
+      setSavedVisitSlug(result.slug);
       update({ step: 'saved', error: '' });
       clearSavedState(saveId);
       if (result.analysisTaskId) {
@@ -498,11 +618,11 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       update({ error: '当前文件无法读取，请重新选择文件或修正正文。' });
       return;
     }
-    if (!state.customerName.trim() || !state.textInput.trim()) {
+    if (!state.customerName.trim() || !materialText.trim()) {
       update({ error: '请选择客户或填写新客户名称，并粘贴正文或上传可读文件。' });
       return;
     }
-    if (state.textInput.length > MAX_VISIT_MATERIAL_LENGTH) {
+    if (materialText.length > MAX_VISIT_MATERIAL_LENGTH) {
       update({ error: '正文超过长度限制，请缩短后再保存。' });
       return;
     }
@@ -536,8 +656,8 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         visitNumber: state.visitNumber,
         visitPurpose: state.visitPurpose.trim() || undefined,
         participants: state.participants.trim() || undefined,
-        content: state.textInput,
-        fileName: state.textFileName ?? undefined,
+        content: materialText,
+        fileName: workspace.supplement?.trim() ? undefined : state.textFileName ?? undefined,
       });
       setRegisteredVisitSlug(result.slug);
       setSavedVisitSlug(result.slug);
@@ -574,22 +694,22 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     setCancelNotice('已保留客户信息与材料，可直接重新生成客户知识包。');
   };
 
-  const canProcess = (state.mode === 'audio'
+  const canProcess = (!!workspace.materials || (state.mode === 'audio'
     ? !!state.transcript?.text
-    : !!state.textInput.trim())
+    : !!materialText.trim()))
     && !!state.customerName.trim()
-    && !!state.customerIndustry.trim()
-    && state.visitNumber > 0;
+    && projectReady && (onlyProject || !!state.customerIndustry.trim())
+    && state.visitNumber > 0 && materialText.length <= MAX_VISIT_MATERIAL_LENGTH;
 
-  const processDisabledReason = !hasTeamAi
+  const processDisabledReason = materialText.length > MAX_VISIT_MATERIAL_LENGTH ? "正文超过长度限制，请缩短后再生成。" : !projectReady ? '请选择关联客户并填写或选择项目。' : !hasTeamAi
     ? 'AI 服务暂不可用，请联系管理员后再生成。'
-    : state.mode === 'audio' && !state.transcript?.text
+    : !workspace.materials && state.mode === 'audio' && !state.transcript?.text
       ? '请先上传录音并完成语音转写，再生成客户知识包。'
-      : state.mode === 'text' && !state.textInput.trim()
+      : !workspace.materials && state.mode === 'text' && !materialText.trim()
         ? '请先粘贴或上传转写文字，再生成客户知识包。'
         : !state.customerName.trim()
           ? '请填写客户名称。'
-          : !state.customerIndustry.trim()
+          : !onlyProject && !state.customerIndustry.trim()
             ? '请选择客户行业。'
             : '';
 
@@ -597,24 +717,21 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
     ? `/customers/${encodeURIComponent(state.customerName)}?${new URLSearchParams({ groupId: String(state.customerGroupId), view: 'visits', visit: savedVisitSlug })}`
     : savedVisitSlug ? `/customers/${encodeURIComponent(savedVisitSlug)}` : '/customers';
 
+  const hint = onlyProject ? "从本次资料整理项目变化，保留原有客户关系。" : projectMode
+    ? "从一次沟通中整理客户和项目信息，核对后采纳。"
+    : "将本次沟通资料整理成客户知识包，核对后保存；也可先保存资料，稍后处理。";
+  const draftSaved = !reviewDraftSaveFailed && !state.error && !!(state.customerName || materialText || state.file);
+  if (sample) return <div className="kp-workspace"><SampleReview scope="customer" close={()=>setSample(false)}/></div>;
+
   // ── Render ──────────────────────────────────────────────
 
   return (
-    <div className="mx-auto min-w-0 max-w-6xl space-y-6">
+    <div className="kp-workspace space-y-5">
       <RecordingDraftTransitions key={contextKey} userId={userId} state={state} context={context} contextKey={contextKey}
         blocked={saving || state.step === 'processing' || state.step === 'transcribing'} onReplace={replaceDraft} onBusy={changeTransitionBusy} />
       <fieldset disabled={transitionBusy} className="contents" aria-label="拜访资料录入">
-      {/* Header */}
-      <div className="space-y-2">
-        <Link to={back.path} replace className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-600 hover:bg-black/5 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed1c24]">
-          <ArrowLeft aria-hidden="true" className="h-4 w-4" />
-          {back.label}
-        </Link>
-        <div>
-          <h1 className="flex items-center gap-2.5 text-xl font-bold text-[#18181b]"><span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ed1c24]/10 text-[#ed1c24]"><GameIcon svg={presetIconSvg.knowledgePack} size={18} /></span>知识包生成</h1>
-          <p className="text-sm text-[#71717a]">将本次沟通资料整理成客户知识包，核对后保存；也可先保存资料，稍后处理。</p>
-        </div>
-      </div>
+      {(!projectMode || state.step!=="upload") && <IntakeHeader back={back} saved={draftSaved} hint={hint}
+        step={state.step==="saved" ? 2 : state.step==="review" || state.step==="processing" ? 1 : 0}/>}
 
       {/* API Key Warning */}
       {!hasTeamAi && !aiLoading && (
@@ -635,42 +752,10 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
         </Card>
       )}
 
-      {/* Progress Steps */}
-      {state.step !== 'saved' && (
-        <div className="flex flex-wrap items-center gap-2" aria-label="知识包生成步骤">
-          {[
-            { key: 'upload', label: '添加资料' },
-            ...(state.mode === 'audio' ? [{ key: 'transcribing', label: '转写' }] : []),
-            { key: 'processing', label: '整理并预览' },
-            { key: 'review', label: '核对与保存' },
-          ].map((s, i, arr) => {
-            const stepOrder: Step[] = ['upload', 'transcribing', 'processing', 'review', 'saved'];
-            const currentIdx = stepOrder.indexOf(state.step);
-            const stepIdx = stepOrder.indexOf(s.key as Step);
-            const isActive = stepIdx === currentIdx;
-            const isDone = stepIdx < currentIdx;
-
-            return (
-              <div key={s.key} className="flex items-center gap-2">
-                <div
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${
-                    isActive || isDone
-                      ? 'bg-[#ed1c24] text-white'
-                      : 'bg-zinc-100 text-zinc-400'
-                  }`}
-                >
-                  {isDone ? <CheckCircle className="w-3.5 h-3.5" /> : <span>{i + 1}</span>}
-                  {s.label}
-                </div>
-                {i < arr.length - 1 && <div className={`w-4 h-px ${isDone ? 'bg-[#ed1c24]' : 'bg-zinc-200'}`} />}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {state.step==="upload" && !projectMode && <ScopePicker value={workspace} update={patchWorkspace} disabled={saving}/>}
 
       {/* Error */}
-      {state.error && (
+      {state.error && !(projectMode && state.step==="upload") && (
         <Card className="border-red-200 bg-red-50/50">
           <CardContent className="p-4 flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
@@ -701,14 +786,24 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       {/* ═══════════════════════════════════════════ */
       /*  MODE: UPLOAD                              */}
       {/* ═══════════════════════════════════════════ */}
-      {state.step === 'upload' && (
-        <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+      {state.step === "upload" && projectMode && <IntakeWorkspace key={draftEpoch} back={back} hint={hint}
+        draftSaved={draftSaved} state={state} saving={saving || transitionBusy} hasTeamAi={hasTeamAi}
+        update={patch=>update(patch.file===null ? {...patch,audioStorageId:null,audioFileInfo:null} : patch)}
+        removeAudio={handleRemoveAudio} maxTime={visitAtMaxValue()} switchMode={switchMode}
+        textFiles={textFiles} chooseMaterials={chooseMaterials} handleTranscribe={handleTranscribe}
+        canProcess={canProcess} processDisabledReason={processDisabledReason}
+        handleProcess={handleProcess} handleSaveMaterials={handleSaveMaterials}/>}
+      {state.step === 'upload' && !projectMode && (
+        <div className="kp-split min-w-0">
           {/* Metadata Form */}
           <Card className="h-fit min-w-0">
             <CardContent className="p-5 space-y-4">
               <h2 className="text-sm font-semibold text-zinc-900">客户与本次拜访</h2>
               <div className="grid sm:grid-cols-2 gap-4">
-                <CustomerIdentityFields value={state} disabled={saving} onChange={update} />
+                <CustomerIdentityFields value={state} disabled={saving} onChange={patch => update({
+                  ...patch, ...(patch.customerGroupId !== undefined && patch.customerGroupId !== state.customerGroupId
+                    ? { workspace: { ...workspace, target: undefined, projectName: "" } } : {}),
+                })} />
                 <div>
                   <label className="block text-sm font-medium text-[#3f3f46] mb-1.5">
                     第几次拜访 <span className="text-red-500">*</span>
@@ -757,11 +852,17 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                   placeholder="例如：客户CTO、我方FDE"
                 />
               </div>
+              {state.customerGroupId && <SupplementLink groupId={state.customerGroupId}/>}
+              {!!workspace.supplement && <label className="block">补充文字
+                <textarea value={workspace.supplement} className="w-full rounded-md border p-2"
+                  onChange={event=>patchWorkspace({supplement:event.target.value})}/></label>}
+              <button type="button" className="kp-link" disabled={saving || state.textFileStatus==="reading"}
+                onClick={()=>setSample(true)}>预览内置样例</button>
             </CardContent>
           </Card>
 
           <div className="min-w-0 space-y-5">
-            <div><h2 className="text-sm font-semibold text-zinc-900">添加拜访资料</h2><p className="mt-1 text-xs leading-5 text-zinc-500">当前一次处理一份正文；切换输入方式会保留客户与拜访信息，当前材料需重新选择或填写。同次补录与多批材料仍由后续入口接入。</p></div>
+            <div><h2 className="text-sm font-semibold text-zinc-900">添加拜访资料</h2><p className="mt-1 text-xs leading-5 text-zinc-500">可上传多份文字资料，或使用录音转写。切换输入方式前请保留原材料。</p></div>
           {/* Mode Switcher */}
           <Card>
             <CardContent className="p-5">
@@ -920,7 +1021,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                   className={processCtaClass}
                 >
                   <Sparkles className="w-4 h-4" />
-                  使用 AI 生成客户知识包
+                  {projectMode ? "下一步：预览与核对" : "使用 AI 生成客户知识包"}
                 </button>
                 {(!canProcess || !hasTeamAi) && processDisabledReason && (
                   <p data-testid="process-cta-reason" className="text-center text-xs text-[#71717a]">
@@ -977,6 +1078,10 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                           onClick={() => void textFiles.retry(file.id)} className="shrink-0 text-xs text-zinc-600 underline">
                           重新读取
                         </button>}
+                        {file.status==="ready" && <label className="kp-use">
+                          <input type="checkbox" checked={!file.excluded} aria-label={"使用材料 "+file.name}
+                            disabled={saving} onChange={()=>textFiles.toggle(file.id)}/>使用
+                        </label>}
                         <button type="button" aria-label={`移除 ${file.name}`} disabled={saving}
                           onClick={() => textFiles.remove(file.id)}
                           className="flex h-12 w-12 shrink-0 items-center justify-center rounded text-zinc-500 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-[#ed1c24]">
@@ -1018,6 +1123,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
 
                 <button
                   type="button"
+                  hidden={projectMode}
                   onClick={handleSaveMaterials}
                   disabled={saving || state.textFileStatus === 'reading'}
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg border border-zinc-300 text-zinc-700 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50"
@@ -1032,7 +1138,7 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
                   className={processCtaClass}
                 >
                   <Sparkles className="w-4 h-4" />
-                  使用 AI 生成客户知识包
+                  {projectMode ? "下一步：预览与核对" : "使用 AI 生成客户知识包"}
                 </button>
                 {(!canProcess || !hasTeamAi) && processDisabledReason && (
                   <p data-testid="process-cta-reason" className="text-center text-xs text-[#71717a]">
@@ -1042,6 +1148,14 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
               </CardContent>
             </Card>
           )}
+          <div className="kp-sheet kp-prompt">
+            <label>补充说明（可选）
+              <input className="block mt-2 w-full rounded-md border p-2" type="text" maxLength={1000}
+                placeholder="如：重点整理客户本次新增的需求" disabled={saving}
+                value={workspace.instruction ?? ""} onChange={e=>patchWorkspace({instruction:e.target.value})}/>
+            </label>
+            <p>仅用于本轮分析，不会写入拜访原文。</p>
+          </div>
           </div>
         </div>
       )}
@@ -1125,22 +1239,32 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       {/* ═══════════════════════════════════════════ */}
       {state.step === 'review' && (
         <div className="space-y-4">
-          {reviewRecord(state.parsedJson) ? <KnowledgePackReview
+          {reviewRecord(state.parsedJson) ? <ProjectReview value={workspace} update={patch=>patchWorkspace(patch.omitted ? {...patch,archive:undefined} : patch)}
+            customer={state.parsedJson} original={state.rawResponse} source={materialText} disabled={saving}>
+            {!onlyProject && <KnowledgePackReview
             value={state.parsedJson} disabled={saving} numberDrafts={state.reviewNumberDrafts}
             draftSaved={!reviewDraftSaveFailed} onChange={handleReviewEdit}
-          /> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法自动解析为 JSON 知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
+          />}
+          {!onlyProject && <VisitArchive groupId={state.customerGroupId} disabled={saving} value={workspace.archive}
+            data={Object.fromEntries(Object.entries(state.parsedJson).filter(([key])=>!workspace.omitted?.includes(key)))}
+            change={archive=>patchWorkspace({archive})}/>}
+          </ProjectReview> : <Card><CardContent className="p-5 space-y-3"><h2 className="font-semibold">本次结果尚不能保存</h2><p className="text-sm text-zinc-600">AI 返回的内容无法自动解析为 JSON 知识包对象，请查看原始响应或重新处理。客户信息和资料仍保留。</p></CardContent></Card>}
           {reviewDraftSaveFailed && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">浏览器无法保存当前修改草稿，内容仍在本页。关闭页面前请先保存知识包。</p>}
           {invalidReviewNumbers(state.reviewNumberDrafts) && <p role="alert" className="text-sm text-red-600">有数字字段尚未填写正确，请修正标红字段后保存。</p>}
           <details className="min-w-0 rounded-lg border border-zinc-200 bg-white p-4"><summary className="cursor-pointer text-xs font-medium text-zinc-500">查看原始 AI 响应（只读）</summary><pre className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap break-all text-xs leading-6 text-zinc-600">{state.rawResponse || JSON.stringify(state.parsedJson, null, 2)}</pre></details>
 
+          {workspace.requestId && workspace.requestId===state.materialSubmissionId &&
+            <button type="button" className="kp-link" disabled={saving} onClick={()=>void lookupSubmission()}>
+              查询上次提交回执
+            </button>}
           <div className="flex flex-wrap gap-3">
             <button
-              onClick={handleSave}
-              disabled={!reviewRecord(state.parsedJson) || !Object.keys(state.parsedJson).length || invalidReviewNumbers(state.reviewNumberDrafts) || saving}
+              onClick={projectMode ? handleAdopt : handleSave}
+              disabled={!reviewRecord(state.parsedJson) || (!projectMode && !Object.keys(state.parsedJson).length) || invalidReviewNumbers(state.reviewNumberDrafts) || saving}
               className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#ed1c24] text-white text-sm font-medium rounded-lg hover:bg-[#d00018] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              {saving ? '保存中...' : '保存到客户知识库'}
+              {saving ? '保存中...' : projectMode ? '采纳所选变化' : '保存到客户知识库'}
             </button>
             <button
               onClick={handleRetry}
@@ -1157,7 +1281,8 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
       {/* ═══════════════════════════════════════════ */
       /*  STEP: SAVED                               */}
       {/* ═══════════════════════════════════════════ */}
-      {state.step === 'saved' && (
+      {state.step==="saved" && receipt && <Completion {...receipt} onReset={handleReset}/>}
+      {state.step === 'saved' && !receipt && (
         <Card>
           <CardContent className="p-10 text-center space-y-5">
             <div className="w-16 h-16 bg-green-50 rounded-2xl flex items-center justify-center mx-auto">
@@ -1165,8 +1290,9 @@ function NewVisitRecording({ context }: { context: NewVisitContext | null }) {
             </div>
             <div>
               <p role="status" className="text-lg font-medium text-[#18181b]">
-                {registeredVisitSlug ? '已保存，待整理' : '客户知识包已保存'}
+                {registeredVisitSlug ? '已保存，待整理'  : '客户知识包已保存'}
               </p>
+              {!registeredVisitSlug && workspace.archive && <p>已同步到累计档案 {workspace.archive.choices.length} 项</p>}
               <p className="text-sm text-[#71717a] mt-1">
                 {registeredVisitSlug ? `${state.customerName} 的拜访资料已保存到沟通记录` : `${state.customerName} 的知识包已添加到客户知识库`}
               </p>

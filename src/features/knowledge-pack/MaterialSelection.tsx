@@ -60,7 +60,7 @@ export function MaterialSelection({rows,change,retry,disabled,inspect,refresh}:{
             ? {...r,ref:{...r.ref,archiveOriginal:!r.ref.archiveOriginal}} : r))}/> 保存原件</label>}
       {row.status==="ready" && row.ref.kind==="staged" && row.reviewRequired &&
         <VerifyText key={row.ref.digest} inspect={inspect} source={row.ref} operationId={row.operationId} refresh={refresh}/>}
-      {row.status === "failed" && <button type="button" onClick={() => retry(row.operationId)}>重试此件</button>}
+      {(row.status === "failed" || row.status === "pending") && <button type="button" onClick={() => retry(row.operationId)}>{row.status==="pending"?"检查并恢复超时处理":"重试此件"}</button>}
       <button type="button" disabled={!i} onClick={() => move(i,-1)}>上移</button>
       <button type="button" disabled={i===rows.length-1} onClick={() => move(i,1)}>下移</button>
     </div>)}
