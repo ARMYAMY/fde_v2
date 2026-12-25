@@ -43,7 +43,7 @@ M12 首次上传多份转写文字（#55）：页面继续调用现有生成和�
 
 ## 公共影响与维护规则
 
-M05 客户联系人姓名匿名（#409）：[主档设置](../../src/features/customer/ContactPrivacySettings.tsx)经[设置用例](../../api/application/customer/contactPrivacySettings.ts)与[配置仓储](../../db/repositories/customer/contactPrivacy.ts)保存；[纯姓名规则](../../domain/customer/contactPrivacy.ts)及[公开响应投影](../../api/application/customer/contactPrivacyProjection.ts)用于主档、单访和检索等出口，内部采纳与来源校验保留原值。[任务记录](../tasks/409-contact-privacy.md)记录默认开启匿名、原始资料沿用既有权限、匿名编辑及验证边界；当前开发候选不代表业务验收完成。
+M05 客户联系人姓名匿名（#409）：[主档设置](../../src/features/customer/ContactPrivacySettings.tsx)经[设置用例](../../api/application/customer/contactPrivacySettings.ts)与[配置仓储](../../db/repositories/customer/contactPrivacy.ts)保存；[纯姓名规则](../../domain/customer/contactPrivacy.ts)及[公开响应投影](../../api/application/customer/contactPrivacyProjection.ts)支持客户展示页，内部采纳与来源校验保留原值。[任务记录](../tasks/409-contact-privacy.md)记录默认开启匿名、原始资料沿用既有权限及本轮仅客户展示页的验收范围；其它入口的现存投影不代表全入口匿名承诺。
 
 #225 由[承诺核对](../../src/features/knowledge-pack/CustomerCommitmentReview.tsx)挂载[累计预览](../../src/components/customer/CustomerArchiveReview.tsx)，[纯规则](../../domain/customer/archivePreview.ts)累计覆盖、追加、精确文本去重合并及暂缓，[比对适配](../../domain/customer/archiveComparisonPreview.ts)按字段展示可靠的承诺方/日期变更。当前不能正式采用的字段明确仅预览，并阻断整轮采用准备以免漏项；客户概览布局保持不变。范围、正式来源依赖及回归见[#225记录](../tasks/225-conflict-preview.md)。
 

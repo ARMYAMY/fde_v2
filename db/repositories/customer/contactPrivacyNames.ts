@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../../../api/queries/connection";
-import { customers, stakeholders, pocScenarios, painPoints, aiOpportunities, talkTracks, faqItems, riskItems, openQuestions } from "../../schema";
+import { customers, stakeholders, visitSummaries, pocScenarios, painPoints, aiOpportunities, talkTracks, faqItems, riskItems, openQuestions } from "../../schema";
 
 const childTables = { pocScenarios, painPoints, aiOpportunities, talkTracks, faqItems, riskItems, stakeholders, openQuestions };
 export type ContactPrivacyChild = keyof typeof childTables;
@@ -40,6 +40,11 @@ export function contactVisitIdentity(visitId: number) {
     .from(customers).where(eq(customers.id, visitId)).get();
 }
 
+export function contactSummaryNamesForVisit(visitId: number) {
+  return getDb().select({ summary: visitSummaries.summaryJson }).from(visitSummaries)
+    .where(eq(visitSummaries.customerId, visitId)).all().flatMap(row => contactNamesIn(row.summary));
+}
+
 export function contactNamesForGroup(groupId: number) {
   const db = getDb();
   const visits = db.select({ data: customers.data }).from(customers)
@@ -47,6 +52,10 @@ export function contactNamesForGroup(groupId: number) {
   const people = db.select({ speaker: stakeholders.speaker }).from(stakeholders)
     .innerJoin(customers, eq(stakeholders.customerId, customers.id))
     .where(eq(customers.customerGroupId, groupId)).all();
+  const summaries = db.select({ summary: visitSummaries.summaryJson }).from(visitSummaries)
+    .innerJoin(customers, eq(visitSummaries.customerId, customers.id))
+    .where(eq(customers.customerGroupId, groupId)).all();
   return [...new Set([...visits.flatMap(row => contactNamesIn(row.data)),
+    ...summaries.flatMap(row => contactNamesIn(row.summary)),
     ...people.flatMap(row => row.speaker?.trim() ? [row.speaker.trim()] : [])])];
 }

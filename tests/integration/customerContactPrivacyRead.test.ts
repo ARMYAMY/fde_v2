@@ -41,6 +41,9 @@ const legacySpeaker = "赵**（子宁）";
 const nickname = "远哥";
 const aliases = ["陈工", "明远老师"];
 const quote = "复核：陈明远要求由子宁确认材料，陈工与远哥一起复核。";
+const summaryOnlyNames = ["唐清和", "顾思衡"] as const;
+const summaryOnlyText = "唐清和与顾思衡确认方案";
+const summaryOnlyMasked = "唐**与顾**确认方案";
 
 beforeAll(async () => {
   const empty = await generateSQLiteDrizzleJson({});
@@ -89,6 +92,21 @@ function customer(ownerId: number, name: string, slug: string) {
   return { group, visit };
 }
 
+function insertSummaryOnlyContacts(customerId: number) {
+  db.insert(schema.visitSummaries).values({ customerId, promptVersion: "visit-summary-v3", model: "synthetic",
+    inputHash: `summary-only-${customerId}`, summaryJson: {
+      customerSnapshot: summaryOnlyText, newNeeds: [],
+      attitudeChanges: [{ person: summaryOnlyNames[0], change: "确认方案", evidence: { quote: summaryOnlyText } }],
+      commitments: { byCustomer: [], byUs: [] }, riskSignals: [], stageSuggestion: "继续沟通",
+      opportunitySignals: {
+        budgetConfirmed: false, budgetEvidence: null, decisionMakerInvolved: true,
+        decisionMakerName: summaryOnlyNames[1], decisionMakerEvidence: summaryOnlyText,
+        pilotActive: false, pilotEvidence: null, purchaseTimeline: null, purchaseTimelineEvidence: null,
+        nextAction: "继续沟通",
+      },
+    } }).run();
+}
+
 async function fixture() {
   const owner = await actor("read-owner");
   const reader = await actor("read-grantee");
@@ -114,8 +132,66 @@ function expectAnonymous(value: unknown) {
 }
 
 const storedContacts = () => ({ visits: db.select().from(schema.customers).all(), people: db.select().from(schema.stakeholders).all() });
+const storedPageFacts = () => ({ ...storedContacts(), pains: db.select().from(schema.painPoints).all(),
+  summaries: db.select().from(schema.visitSummaries).all() });
 
 describe("#409 customer contact anonymity at read boundaries", () => {
+  it("masks summary-only identities in customer overview summaries and pain points without crossing customer settings", async () => {
+    const f = await fixture();
+    for (const { visit } of [f.a, f.b]) {
+      insertSummaryOnlyContacts(visit.id);
+      db.update(schema.customers).set({ summary: summaryOnlyText }).where(eq(schema.customers.id, visit.id)).run();
+      db.update(schema.painPoints).set({ pain: summaryOnlyText }).where(eq(schema.painPoints.customerId, visit.id)).run();
+    }
+    // Neither display payload has a structured person field supplying these names.
+    for (const name of summaryOnlyNames) {
+      expect(JSON.stringify(db.select({ data: schema.customers.data }).from(schema.customers).all())).not.toContain(name);
+      expect(JSON.stringify(db.select().from(schema.stakeholders).all())).not.toContain(name);
+    }
+    await setAnonymous(f.owner, f.a.group.id, true);
+    await setAnonymous(f.owner, f.b.group.id, false);
+    const before = storedPageFacts();
+    const [hiddenMaster, hiddenPains, shownMaster, shownPains] = await Promise.all([
+      f.reader.api.customerGroup.getMaster.query({ groupId: f.a.group.id }),
+      f.reader.api.painPoint.listByCustomer.query({ customerId: f.a.visit.id }),
+      f.owner.api.customerGroup.getMaster.query({ groupId: f.b.group.id }),
+      f.owner.api.painPoint.listByCustomer.query({ customerId: f.b.visit.id }),
+    ]);
+    expect(hiddenMaster!.visits.find(visit => visit.id === f.a.visit.id)?.summary).toBe(summaryOnlyMasked);
+    expect(hiddenPains.map(pain => pain.pain)).toEqual([summaryOnlyMasked]);
+    for (const name of summaryOnlyNames) expect(JSON.stringify([hiddenMaster, hiddenPains])).not.toContain(name);
+    expect(shownMaster!.visits.find(visit => visit.id === f.b.visit.id)?.summary).toBe(summaryOnlyText);
+    expect(shownPains.map(pain => pain.pain)).toEqual([summaryOnlyText]);
+    const sharedPains = await f.admin.api.painPoint.list.query();
+    expect(sharedPains.filter(pain => pain.customerId === f.a.visit.id).map(pain => pain.pain)).toEqual([summaryOnlyMasked]);
+    expect(sharedPains.filter(pain => pain.customerId === f.b.visit.id).map(pain => pain.pain)).toEqual([summaryOnlyText]);
+
+    await setAnonymous(f.owner, f.a.group.id, false);
+    const disclosed = await f.reader.api.customerGroup.getMaster.query({ groupId: f.a.group.id });
+    expect(disclosed!.visits.find(visit => visit.id === f.a.visit.id)?.summary).toBe(summaryOnlyText);
+    expect((await f.reader.api.painPoint.listByCustomer.query({ customerId: f.a.visit.id })).map(pain => pain.pain))
+      .toEqual([summaryOnlyText]);
+    await setAnonymous(f.owner, f.a.group.id, true);
+    expect((await f.reader.api.customerGroup.getMaster.query({ groupId: f.a.group.id }))!.visits[0].summary)
+      .toBe(summaryOnlyMasked);
+    expect(storedPageFacts()).toEqual(before);
+  });
+
+  it("uses summary-only identities for ungrouped legacy customer displays without changing their originals", async () => {
+    const f = await fixture();
+    const visit = db.insert(schema.customers).values({ name: "未归组总结客户", slug: "summary-only-legacy-409",
+      customerGroupId: null, userId: f.owner.user.id, source: "upload", summary: summaryOnlyText, data: {} }).returning().get();
+    insertSummaryOnlyContacts(visit.id);
+    db.insert(schema.painPoints).values({ customerId: visit.id, pain: summaryOnlyText }).run();
+    const before = storedPageFacts();
+    const displayed = await f.owner.api.customer.getBySlug.query({ slug: visit.slug });
+    const pains = await f.owner.api.painPoint.listByCustomer.query({ customerId: visit.id });
+    expect(displayed).toMatchObject({ id: visit.id, customerGroupId: null, summary: summaryOnlyMasked });
+    expect(pains.map(pain => pain.pain)).toEqual([summaryOnlyMasked]);
+    for (const name of summaryOnlyNames) expect(JSON.stringify([displayed, pains])).not.toContain(name);
+    expect(storedPageFacts()).toEqual(before);
+  });
+
   it("masks the same full names, aliases and quotes in master, visit and stakeholder reads for every viewer", async () => {
     const f = await fixture();
     await setAnonymous(f.owner, f.a.group.id, true);

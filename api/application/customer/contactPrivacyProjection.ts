@@ -2,7 +2,7 @@ import { DEFAULT_CONTACT_ANONYMOUS } from "@contracts/customerContactPrivacy";
 import { TRPCError } from "@trpc/server";
 import { createContactNameProjection, maskContactName } from "../../../domain/customer/contactPrivacy";
 import { readContactPrivacy } from "../../../db/repositories/customer/contactPrivacy";
-import { contactChildRecord, contactNamesForGroup, contactNamesIn, contactVisitIdentity } from "../../../db/repositories/customer/contactPrivacyNames";
+import { contactChildRecord, contactNamesForGroup, contactNamesIn, contactSummaryNamesForVisit, contactVisitIdentity } from "../../../db/repositories/customer/contactPrivacyNames";
 import type { ContactPrivacyChild } from "../../../db/repositories/customer/contactPrivacyNames";
 
 // Per-response cache only. A later request always sees the current disclosure setting.
@@ -10,6 +10,7 @@ import type { ContactPrivacyChild } from "../../../db/repositories/customer/cont
 export function createContactPrivacyProjection() {
   const groups = new Map<number, { anonymous: boolean; version: number; names: string[] }>();
   const visits = new Map<number, ReturnType<typeof contactVisitIdentity>>();
+  const legacyNames = new Map<number, string[]>();
   function group(groupId: number) {
     if (!groups.has(groupId)) {
       const setting = readContactPrivacy(groupId);
@@ -81,7 +82,9 @@ export function createContactPrivacyProjection() {
         const setting = group(identity.groupId);
         return setting.anonymous ? project(value, [...setting.names, ...contactNamesIn(identity.data)]) : value;
       }
-      return DEFAULT_CONTACT_ANONYMOUS ? project(value, contactNamesIn(identity.data)) : value;
+      if (!DEFAULT_CONTACT_ANONYMOUS) return value;
+      if (!legacyNames.has(visitId)) legacyNames.set(visitId, [...contactNamesIn(identity.data), ...contactSummaryNamesForVisit(visitId)]);
+      return project(value, legacyNames.get(visitId)!);
     },
   };
 }
@@ -99,7 +102,8 @@ export function projectGroupContacts<T>(groupId: number, value: T): T {
 export function assertUnmaskedContactWrite(visitId: number, value: unknown, before?: unknown) {
   const identity = contactVisitIdentity(visitId);
   if (!identity) return;
-  const names = identity.groupId === null ? contactNamesIn(identity.data) : contactNamesForGroup(identity.groupId);
+  const names = identity.groupId === null
+    ? [...contactNamesIn(identity.data), ...contactSummaryNamesForVisit(visitId)] : contactNamesForGroup(identity.groupId);
   rejectMaskedWrite(names, value, before ?? { data: identity.data, summary: identity.summary });
 }
 
