@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { projectQueryNames } from "../support/projectMcpQueries";
 
 for (const width of [390, 1440]) {
   test(`member PAT discovery and revocation without AI admin access (${width})`, async ({ page }) => {
@@ -29,10 +30,10 @@ for (const width of [390, 1440]) {
       const result = page.getByText(/工作台连接成功/);
       await expect(result).toBeVisible();
       if (scope === "project") {
-        await expect(result).toHaveText("工作台连接成功，可用工具 3 个：list_projects、get_project、list_project_tasks");
+        await expect(result).toHaveText(`工作台连接成功，可用工具 12 个：${projectQueryNames.join("、")}`);
       } else {
         await expect(result).toContainText("list_quote_baselines");
-        await expect(result).not.toContainText(/list_projects|get_project|list_project_tasks/);
+        await expect(result).not.toContainText(new RegExp([...projectQueryNames, "download_project_file"].join("|")));
       }
       await page.getByRole("button", { name: "隐藏令牌" }).click();
       await page.reload();

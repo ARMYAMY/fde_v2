@@ -31,8 +31,6 @@ vi.mock("../../api/queries/connection", async importOriginal => {
   return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
 });
 
-vi.mock("../../api/application/mcp/projectTools", () => import("../support/projectMcpQueries"));
-
 const app = createApp();
 const db = getDb();
 const sqlite = getSqliteClient();

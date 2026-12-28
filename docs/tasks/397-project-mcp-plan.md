@@ -4,7 +4,7 @@
 
 ## 接入位置
 
-[项目统一导出](../../api/application/project/projectMcpTools.ts)已包含 [planQueries.ts](../../api/application/project/mcp/planQueries.ts) 的 `projectMcpPlanTools`。专项测试从[统一测试装配](../../tests/support/projectMcpQueries.ts)加载全部 12 项查询，避免重复追加本组三项。正式开放由佳琪维护[公共名单](../../api/application/mcp/projectTools.ts)，届时移除测试替换并按 [Codex 接入步骤](../mcp-access.md)验收。
+[项目统一导出](../../api/application/project/projectMcpTools.ts)已包含 [planQueries.ts](../../api/application/project/mcp/planQueries.ts) 的 `projectMcpPlanTools`。专项测试对照[预期清单](../../tests/support/projectMcpQueries.ts)检查[公共名单](../../api/application/mcp/projectTools.ts)中的 12 项查询，不重复追加本组三项。客户端按 [Codex 接入步骤](../mcp-access.md)验收。
 
 每个工具必传正整数 `projectId`，可传一个七阶段中文名 `stage`。省略阶段时按[现有七阶段](../../contracts/requirementStage.ts)顺序查询。甘特图和进度还可独立传 `startDate`、`endDate`，只能使用真实的 YYYY-MM-DD 日历日期。起日不能晚于止日，单边缺省表示该方向不限，区间包含首尾，无有效排期只在不传日期时出现。不接收身份、权限、当前日期或其他额外参数。
 

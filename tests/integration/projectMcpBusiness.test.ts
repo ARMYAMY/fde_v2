@@ -31,8 +31,6 @@ vi.mock("../../api/queries/connection", async importOriginal => {
   return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
 });
 
-vi.mock("../../api/application/mcp/projectTools", () => import("../support/projectMcpQueries"));
-
 const db = getDb(), sqlite = getSqliteClient(), app = createApp();
 const mine = "list_my_tasks", requirements = "list_project_requirements", risks = "list_project_risks";
 const names = [mine, requirements, risks];
