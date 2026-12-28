@@ -8,7 +8,7 @@ export function PasswordHelp({ initialName, onBack }: {
   const [name, setName] = useState(initialName);
   const [copy, setCopy] = useState<"idle" | "done" | "manual">("idle");
   const clean = name.trim();
-  const valid = !!clean && clean.length <= 50 && !/[\s\u0000-\u001f]/.test(clean);
+  const valid = !!clean && clean.length <= 50 && !/[\s\p{Cc}\p{Cf}]/u.test(clean);
   const request = valid ? "你好，我忘记了知行汇本地登录密码，工作台用户名为「" + clean +
     "」。请核实我的身份后协助重置，通过私密渠道单独交付临时密码。谢谢！" : "";
   return <section aria-labelledby="recovery-title" className="space-y-4 text-sm text-zinc-700">
