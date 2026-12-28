@@ -136,6 +136,49 @@ const storedPageFacts = () => ({ ...storedContacts(), pains: db.select().from(sc
   summaries: db.select().from(schema.visitSummaries).all() });
 
 describe("#409 customer contact anonymity at read boundaries", () => {
+  it.each(["李明（Li Ming、LiMing）", "李明（LiMing、Li Ming）"])(
+    "masks both whitespace spellings in customer summaries and pain points for %s without changing originals", async speaker => {
+      const f = await fixture();
+      await setAnonymous(f.owner, f.a.group.id, false);
+      const text = "Li Ming 关注排期；LiMing 确认资料。";
+      const masked = "李** 关注排期；李** 确认资料。";
+      const data = { stakeholders: [{ speaker }], one_minute_brief: text };
+      await f.owner.api.customer.update.mutate({ slug: f.a.visit.slug, summary: text, data });
+      const [pain] = await f.owner.api.painPoint.listByCustomer.query({ customerId: f.a.visit.id });
+      await f.owner.api.painPoint.update.mutate({ id: pain.id, pain: text, impact: text, evidenceQuote: text });
+      const savedCanonical = await f.owner.api.customer.getBySlug.query({ slug: f.a.visit.slug });
+      expect((savedCanonical!.data.stakeholders as Array<{ speaker: string }>).map(contact => contact.speaker)).toEqual([speaker]);
+      expect(savedCanonical!.data.one_minute_brief).toBe(text);
+      const before = storedPageFacts();
+
+      for (const [anonymous, expected] of [[true, masked], [false, text]] as const) {
+        await setAnonymous(f.owner, f.a.group.id, anonymous);
+        const [directory, master, bySlug, pains] = await Promise.all([
+          f.reader.api.customerGroup.directory.query(),
+          f.reader.api.customerGroup.getMaster.query({ groupId: f.a.group.id }),
+          f.reader.api.customer.getBySlug.query({ slug: f.a.visit.slug }),
+          f.reader.api.painPoint.listByCustomer.query({ customerId: f.a.visit.id }),
+        ]);
+        const visit = master!.visits.find(row => row.id === f.a.visit.id)!;
+        expect(directory.find(row => row.id === f.a.group.id)?.latestSummary).toBe(expected);
+        expect(visit.summary).toBe(expected);
+        expect(visit.data.one_minute_brief).toBe(expected);
+        expect(bySlug!.summary).toBe(expected);
+        expect(bySlug!.data.one_minute_brief).toBe(expected);
+        expect(pains).toMatchObject([{ id: pain.id, pain: expected, impact: expected, evidenceQuote: expected }]);
+        if (anonymous) {
+          for (const original of ["李明", "Li Ming", "LiMing"]) {
+            expect(JSON.stringify([directory.find(row => row.id === f.a.group.id), master, bySlug, pains])).not.toContain(original);
+          }
+        } else {
+          expect(visit.data).toEqual(savedCanonical!.data);
+          expect(bySlug!.data).toEqual(savedCanonical!.data);
+        }
+        expect(storedPageFacts()).toEqual(before);
+      }
+    },
+  );
+
   it("includes a contact's separately saved name in prose masking while retaining its speaker identity", async () => {
     const f = await fixture();
     await setAnonymous(f.owner, f.a.group.id, false);

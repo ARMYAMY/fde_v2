@@ -56,7 +56,7 @@ export function createContactNameProjection(names: readonly string[]): {
   project<T>(value: T): T;
   projectContent<T>(value: T): T;
 } {
-  const replacements = new Map<string, { name: string; masked: string }>();
+  const replacements = new Map<string, { spellings: Set<string>; masked: string }>();
   for (const name of names) {
     const masked = maskContactName(name);
     const { primary, aliases } = nameParts(name);
@@ -64,11 +64,13 @@ export function createContactNameProjection(names: readonly string[]): {
       const key = canonicalName(known);
       if (Array.from(key).length < 2) continue;
       const existing = replacements.get(key);
-      replacements.set(key, { name: known, masked: existing && existing.masked !== masked ? "匿名联系人" : masked });
+      const spellings = existing?.spellings ?? new Set<string>();
+      spellings.add(known);
+      replacements.set(key, { spellings, masked: existing && existing.masked !== masked ? "匿名联系人" : masked });
     }
   }
   const entries = [...replacements.entries()].sort(([left], [right]) => right.length - left.length);
-  const pattern = entries.length ? new RegExp(entries.map(([, entry]) => namePattern(entry.name)).join("|"), "g") : null;
+  const pattern = entries.length ? new RegExp(entries.flatMap(([, entry]) => [...entry.spellings].map(namePattern)).join("|"), "g") : null;
   function text(value: string) {
     return pattern ? value.replace(pattern, match => replacements.get(canonicalName(match))!.masked) : value;
   }

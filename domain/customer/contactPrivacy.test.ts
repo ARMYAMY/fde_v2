@@ -50,6 +50,31 @@ describe("contact name privacy", () => {
       .toBe("张**、李**、匿名联系人。");
   });
 
+  it.each([
+    ["李明（Li Ming、LiMing）"],
+    ["李明（LiMing、Li Ming）"],
+    ["李明（Li Ming）", "李明（LiMing）"],
+    ["李明（LiMing）", "李明（Li Ming）"],
+  ])("keeps every registered spelling of whitespace-equivalent aliases: %j", (...names) => {
+    const projection = createContactNameProjection(names);
+    const source = { summary: "Li Ming与LiMing确认范围", painPoint: "Li   Ming负责核对" };
+    const expected = { summary: "李**与李**确认范围", painPoint: "李**负责核对" };
+    expect(projection.project(source)).toEqual(expected);
+    expect(projection.projectContent(source)).toEqual(expected);
+    expect(projection.text(names.join("、"))).toBe(names.map(() => "李**").join("、"));
+    expect(source).toEqual({ summary: "Li Ming与LiMing确认范围", painPoint: "Li   Ming负责核对" });
+  });
+
+  it.each([
+    ["李明（Li Ming）", "张华（LiMing）"],
+    ["张华（LiMing）", "李明（Li Ming）"],
+  ])("keeps whitespace-equivalent alias collisions anonymous in either order: %j", (...names) => {
+    const text = "Li Ming、LiMing、Li   Ming；李明（Li Ming）、张华（LiMing）";
+    const expected = "匿名联系人、匿名联系人、匿名联系人；李**、张**";
+    expect(createContactNameProjection(names).text(text)).toBe(expected);
+    expect(createContactNameProjection([...names, "王强（Li Ming）", "李明（LiMing）"]).text(text)).toBe(expected);
+  });
+
   it("handles nested aliases and regular-expression characters as literal name text", () => {
     const projection = createContactNameProjection(["张明（Alex（小张））", "A+B (A.B)"]);
     expect(projection.text("张明（Alex（小张））、Alex、小张、A+B (A.B)、A.B、AxB。"))
