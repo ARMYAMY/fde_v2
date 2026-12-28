@@ -15,22 +15,23 @@ import { appendVisitMaterialsInput, organizeVisitMaterialInput, reviewMaterialRe
 import { appendVisitMaterials, assertCanReadMaterialRun, getMaterialBatch, getMaterialResult, listMaterialBatches, materialOrganizationAvailability, organizeMaterialBatch, reviewMaterialResult } from "../application/customer/visitMaterialOrganization";
 import { confirmedCommitmentsInput } from "@contracts/customerConfirmedCommitments";
 import { readConfirmedCommitments } from "../application/customer/confirmedCommitments";
+import { assertUnmaskedContactWrite, projectVisitContacts } from "../application/customer/contactPrivacyProjection";
 
 export const visitAnalysisRouter = createRouter({
   confirmedCommitments: protectedQuery.input(confirmedCommitmentsInput)
-    .query(({ input, ctx }) => readConfirmedCommitments(ctx.user, input)),
+    .query(async ({ input, ctx }) => projectVisitContacts(input.visitId, await readConfirmedCommitments(ctx.user, input))),
   materialOrganizationAvailability: protectedQuery.input(visitMaterialVisitInput)
-    .query(({ input, ctx }) => materialOrganizationAvailability(ctx.user, input)),
+    .query(({ input, ctx }) => projectVisitContacts(input.visitId, materialOrganizationAvailability(ctx.user, input))),
   listMaterialBatches: protectedQuery.input(visitMaterialVisitInput)
-    .query(({ input, ctx }) => listMaterialBatches(ctx.user, input)),
+    .query(({ input, ctx }) => projectVisitContacts(input.visitId, listMaterialBatches(ctx.user, input))),
   getMaterialBatch: protectedQuery.input(visitMaterialReferenceInput)
     .query(({ input, ctx }) => getMaterialBatch(ctx.user, input)),
   appendVisitMaterials: protectedQuery.input(appendVisitMaterialsInput)
     .mutation(({ input, ctx }) => appendVisitMaterials(ctx.user, input)),
   materialResult: protectedQuery.input(visitMaterialResultInput)
-    .query(({ input, ctx }) => getMaterialResult(ctx.user, input)),
+    .query(async ({ input, ctx }) => projectVisitContacts(input.visitId, await getMaterialResult(ctx.user, input))),
   reviewMaterialResult: protectedQuery.input(reviewMaterialResultInput)
-    .mutation(({ input, ctx }) => reviewMaterialResult(ctx.user, input)),
+    .mutation(async ({ input, ctx }) => projectVisitContacts(input.visitId, await reviewMaterialResult(ctx.user, input))),
   organizeMaterialBatch: protectedQuery.input(organizeVisitMaterialInput)
     .mutation(({ input, ctx }) => {
       const run = organizeMaterialBatch(ctx.user, input);
@@ -110,7 +111,7 @@ export const visitAnalysisRouter = createRouter({
         .limit(1);
       const s = rows[0];
       if (!s) return { found: false as const };
-      return {
+      return projectVisitContacts(input.customerId, {
         found: true as const,
         id: s.id,
         version: s.version,
@@ -121,7 +122,7 @@ export const visitAnalysisRouter = createRouter({
         promptVersion: s.promptVersion,
         model: s.model,
         createdAt: s.createdAt,
-      };
+      });
     }),
 
   // ── 某次拜访的全部历史版本 ──
@@ -163,6 +164,7 @@ export const visitAnalysisRouter = createRouter({
         .limit(1);
       if (rows.length === 0) throw new Error("总结不存在");
       await assertCanReviewVisit(ctx.user, rows[0].customerId);
+      if (input.editedSummary) assertUnmaskedContactWrite(rows[0].customerId, input.editedSummary, rows[0].summaryJson);
 
       if (input.action === "confirm") {
         await db

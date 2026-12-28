@@ -7,6 +7,7 @@ import { getDb, type AppTransaction } from "../../queries/connection";
 import { readVisitMaterialAccess } from "@db/repositories/customer/visitMaterialRuns";
 import { canReadRawDataFor, canReviewVisitFor } from "../../services/visitAccessPolicy";
 import { canEditGroupChild, type CustomerActor } from "../../services/customerPolicy";
+import { assertUnmaskedGroupWrite, projectGroupContacts } from "./contactPrivacyProjection";
 
 function deny():never {
   throw new TRPCError({code:"FORBIDDEN",message:"当前账号无法访问该客户或材料版本"});
@@ -69,7 +70,8 @@ function readIn(tx:AppTransaction, actor:CustomerActor, groupId:number) {
 }
 
 export function knowledgeSnapshot(actor:CustomerActor, groupId:number) {
-  return getDb().transaction(tx => readIn(tx,actor,groupId).snapshot);
+  // Internal readIn remains authoritative for version checks and writes.
+  return projectGroupContacts(groupId, getDb().transaction(tx => readIn(tx,actor,groupId).snapshot));
 }
 
 // Internal only. The outer caller supplies the frozen candidate bindings after review authorization.
@@ -78,6 +80,10 @@ export function applyCustomerKnowledgeIn(tx:AppTransaction, actor:CustomerActor,
   const {customerGroupId:groupId,reviewId,source} = input;
   const {snapshot,rows,readable,recoverable} = readIn(tx,actor,groupId);
   if (!readable(source,true)) deny();
+  assertUnmaskedGroupWrite(groupId, input.items, input.items.map(item => {
+    const previous = rows.find(row => row.field === item.fieldKey && row.itemId === item.itemId);
+    return previous ? { ...item, value: previous.value } : {};
+  }));
   if (input.expectedSnapshotVersion !== snapshot.snapshotVersion) conflict();
   const touched = new Set<string>();
   const candidates = new Set<string>();

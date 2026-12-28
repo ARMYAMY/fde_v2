@@ -1,4 +1,4 @@
-import { useState, useMemo, type ComponentProps } from 'react';
+import { useState, useMemo, useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { useParams, Link, useNavigate, useSearchParams, useLocation, createPath } from 'react-router';
 import { newVisitPath } from '@/features/knowledge-pack/newVisitContext';
 import VisitAiSummaryCard from '@/components/VisitAiSummaryCard';
@@ -49,6 +49,7 @@ import StakeholderCard from '@/components/customer/StakeholderCard';
 import CustomerOwnerDialog from '@/components/customer/CustomerOwnerDialog';
 import CustomerMasterDialog from '@/components/customer/CustomerMasterDialog';
 import CustomerOverview from '@/features/customer/CustomerOverview';
+import ContactPrivacySettings from '@/features/customer/ContactPrivacySettings';
 import { customerOverviewModel } from '@/features/customer/customerOverviewModel';
 import type {
   PainPoint, AiOpportunity, TalkTrack,
@@ -244,6 +245,17 @@ export default function CustomerDetail() {
   const [editingMethodology, setEditingMethodology] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [editBriefVal, setEditBriefVal] = useState('');
+  const privacyEditScope = master?.contactPrivacy
+    ? `${user?.id}:${master.id}:${master.contactPrivacy.version}:${master.contactPrivacy.anonymous}` : null;
+  const observedPrivacyEditScope = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // A query reset temporarily removes the master. Keep the last known policy
+    // so reloading the same version does not discard an unchanged draft.
+    if (privacyEditScope === null || privacyEditScope === observedPrivacyEditScope.current) return;
+    observedPrivacyEditScope.current = privacyEditScope;
+    setEditingBrief(false); setEditBriefVal('');
+    setEditingMethodology(false); setEditingProfile(false);
+  }, [privacyEditScope]);
 
   // ── DB items → frontend types (filter empty) ──
   const dbPocs: PocScenario[] = pocScenarios.map(item => stripDbFields<PocScenario>(item as unknown as Record<string, unknown>)).filter(p => p.name?.trim());
@@ -883,6 +895,7 @@ function CustomerMasterSummary({ master, onOpenVisits }: {
         <div><dt className="sr-only">拜访数</dt><dd>{master.visits.length} 次拜访</dd></div>
       </dl>
       {master.canTransferOwner && <CustomerOwnerDialog key={master.id + ':' + master.ownerUserId} master={master} />}
+      <ContactPrivacySettings key={'privacy:' + master.id + ':' + master.ownerUserId} groupId={master.id} />
       {master.visits.length === 0 && <span>暂无拜访记录</span>}
     </div>
   );
