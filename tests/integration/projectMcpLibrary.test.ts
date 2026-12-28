@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { libraryExtensions } from "@contracts/libraryUpload";
 import { migrateQuoteAgent } from "@db/quote-agent-schema";
 import * as schema from "@db/schema";
+import { projectQueryNames } from "../support/projectMcpQueries";
 import { createApp } from "../../api/app";
 import { listLibrarySources } from "../../api/application/project/libraryMetadata";
 import * as originalReader from "../../api/core/project/readLibraryOriginal";
@@ -14,14 +15,7 @@ import { env } from "../../api/lib/env";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAgentToken, revokeAgentToken } from "../../api/services/quoteAgentService";
 
-// Only substitute the assembly point owned by the MCP integrator and the test database.
-// The application, PAT lookup, tool registry, audit, SQL and original-file reader stay real.
-vi.mock("../../api/application/mcp/projectTools", async importOriginal => {
-  const { projectTools } = await importOriginal<typeof import("../../api/application/mcp/projectTools")>();
-  const { projectMcpLibraryTools } = await import("../../api/application/project/mcp/libraryQueries");
-  const registered = new Set(projectTools.map(tool => tool.name));
-  return { projectTools: [...projectTools, ...projectMcpLibraryTools.filter(tool => !registered.has(tool.name))] };
-});
+vi.mock("../../api/application/mcp/projectTools", () => import("../support/projectMcpQueries"));
 vi.mock("../../api/queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../../api/queries/connection")>();
   const { default: Database } = await import("better-sqlite3");
@@ -114,7 +108,7 @@ it("discovers only scoped tools, rejects forged input and records operations wit
   const response = await rpc(token, "tools/list");
   const { result } = await response.json();
   const names = result.tools.map((t: { name: string }) => t.name);
-  expect(names).toEqual(expect.arrayContaining(["list_projects", "get_project", "list_project_tasks", ...tools]));
+  expect(names).toEqual(projectQueryNames);
   for (const t of result.tools) {
     if (tools.includes(t.name)) expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
   }

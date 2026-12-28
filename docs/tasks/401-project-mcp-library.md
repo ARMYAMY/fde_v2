@@ -4,7 +4,7 @@
 
 ## 接入与调用
 
-FDE 工作台 1 从 [libraryQueries.ts](../../api/application/project/mcp/libraryQueries.ts) 引入 `projectMcpLibraryTools: readonly McpTool[]` 并统一导出。佳琪按[接入约定](../mcp-access.md)更新项目工具白名单。调用只接受公共认证传入的 SessionUser，要求 `project:read` 和项目空间开关。工具名与[严格输入](../../contracts/projectMcpLibrary.ts)如下。
+[项目统一导出](../../api/application/project/projectMcpTools.ts)从 [libraryQueries.ts](../../api/application/project/mcp/libraryQueries.ts) 引入 `projectMcpLibraryTools: readonly McpTool[]` 。佳琪按[接入约定](../mcp-access.md)更新项目工具白名单。调用只接受公共认证传入的 SessionUser，要求 `project:read` 和项目空间开关。工具名与[严格输入](../../contracts/projectMcpLibrary.ts)如下。
 
 | 工具 | 参数 | 结果 |
 | --- | --- | --- |
@@ -36,6 +36,6 @@ FDE 工作台 1 从 [libraryQueries.ts](../../api/application/project/mcp/librar
 
 ## 验收和回退
 
-[隔离集成测试](../../tests/integration/projectMcpLibrary.test.ts) 在夹具内组合 #403 现有工具和本单工具，走真实合成 PAT、注册器、RPC、SQLite 和临时原件。[单元测试](../../tests/unit/projectMcpLibrary.test.ts) 覆盖中文、代理对、定位白名单及异常编码。结果以 PR 记录的提交与隔离 CI 为准。正式注册后按接入文档复验两账号、撤权、文件回收恢复、分段和 #402 文件身份衔接。
+[隔离集成测试](../../tests/integration/projectMcpLibrary.test.ts) 通过[统一测试装配](../../tests/support/projectMcpQueries.ts)加载全部 12 项项目查询，走真实合成 PAT、注册器、RPC、SQLite 和临时原件。[单元测试](../../tests/unit/projectMcpLibrary.test.ts) 覆盖中文、代理对、定位白名单及异常编码。结果以 PR 记录的提交与隔离 CI 为准。正式注册后按接入文档复验两账号、撤权、文件回收恢复、分段和 #402 文件身份衔接。
 
 本次无业务写入、迁移或公共入口改动。回退时按接入顺序先移除后续注册和聚合引用，再反向提交本单，原件、解析结果及审计记录保留。后续权限政策变化与新增来源需在整合时按工作台重新比对。

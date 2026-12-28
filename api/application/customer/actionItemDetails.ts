@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertUnmaskedGroupWrite } from "./contactPrivacyProjection";
 import {
   findActionItemDetailsDuplicateIn,
   readActionItemDetailsIn,
@@ -36,6 +37,7 @@ export function updateActionItemDetailsIn(
     throw new TRPCError({ code: "FORBIDDEN", message: "只有负责人、指派人、创建人或管理员可以修改该任务" });
   }
   if (item.version !== input.expectedVersion) versionConflict(input.expectedVersion);
+  assertUnmaskedGroupWrite(item.customerGroupId, input, item);
 
   const details = {
     content: input.content ?? item.content,

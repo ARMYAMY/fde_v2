@@ -7,6 +7,7 @@ import { migrateQuoteAgent } from "@db/quote-agent-schema";
 import { migrateQuoteMemory } from "@db/quote-memory-schema";
 import { migrateQuoteRetro } from "@db/quote-retro-schema";
 import { countProjectRisks } from "@db/repositories/project-risk/riskQueries";
+import { projectQueryNames } from "../support/projectMcpQueries";
 import { createApp } from "../../api/app";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAgentToken, revokeAgentToken } from "../../api/services/quoteAgentService";
@@ -30,13 +31,7 @@ vi.mock("../../api/queries/connection", async importOriginal => {
   return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
 });
 
-// Keep the real #403 registrations. Only add pending tools to this isolated registry.
-vi.mock("../../api/application/mcp/projectTools", async importOriginal => {
-  const { projectTools } = await importOriginal<typeof import("../../api/application/mcp/projectTools")>();
-  const { projectMcpBusinessTools } = await import("../../api/application/project/mcp/businessQueries");
-  const pending = projectMcpBusinessTools.filter(tool => !projectTools.some(t => t.name === tool.name));
-  return { projectTools: [...projectTools, ...pending] };
-});
+vi.mock("../../api/application/mcp/projectTools", () => import("../support/projectMcpQueries"));
 
 const db = getDb(), sqlite = getSqliteClient(), app = createApp();
 const mine = "list_my_tasks", requirements = "list_project_requirements", risks = "list_project_risks";
@@ -92,7 +87,7 @@ function fixture() {
   const risk = (code: string, changes: Partial<typeof schema.projectRisks.$inferInsert> = {}) =>
     db.insert(schema.projectRisks).values({ projectId, code, description: "风险" + code, createdBy, ...changes }).returning().get().id;
   return { owner, reader, token: reader.pat.token, internal, projectId, secret, membership, clearance, internalMember,
-    task, collaborate, requirement, link, risk };
+    customerGroupId, task, collaborate, requirement, link, risk };
 }
 
 function rpc(token: string, method: string, params = {}) {
@@ -109,6 +104,7 @@ async function call(token: string, name: string, args = {}, error = false) {
   expect(result.isError, name).toBe(error);
   const text = result.content[0].text;
   expect(text).not.toContain(token);
+  if (error) expect(text).not.toContain("合成笔记正文");
   expect(text).not.toMatch(/private-fixture|@fixture|passwordHash|accessLevel|tokenVersion|username|SELECT|禁止外泄/);
   return text;
 }
@@ -127,6 +123,7 @@ function businessSnapshot() {
     db.select().from(schema.projectPlanItems).all(), db.select().from(schema.projectTaskCollaborators).all(),
     db.select().from(schema.requirements).all(), db.select().from(schema.projectTaskRequirementLinks).all(),
     db.select().from(schema.projectRisks).all(), db.select().from(schema.projectRiskCollaborators).all(),
+    db.select().from(schema.sourceDocuments).all(),
     db.select().from(schema.projectEvents).all(), db.select().from(schema.projectPlanItemEvents).all(),
   ];
 }
@@ -139,10 +136,8 @@ describe("project:read business queries through the MCP registry", () => {
     const before = businessSnapshot();
     const list = await rpc(token, "tools/list");
     const { result } = await list.json() as { result: { tools: { name: string; inputSchema: unknown }[] } };
-    expect(result.tools.map(tool => tool.name)).toEqual(
-      expect.arrayContaining(["list_projects", "get_project", "list_project_tasks", ...names])
-    );
-    for (const tool of result.tools.filter(tool => names.includes(tool.name))) {
+    expect(result.tools.map(tool => tool.name)).toEqual(projectQueryNames);
+    for (const tool of result.tools) {
       expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
     }
     expect(await query(token, "list_projects")).toMatchObject({ items: [{ id: projectId }, { code: "I" }] });
@@ -166,6 +161,47 @@ describe("project:read business queries through the MCP registry", () => {
     expect(businessSnapshot()).toEqual(before);
     expect(revokeAgentToken(reader.id, reader.pat.id)).toBe(true);
     expect((await rpc(token, "tools/call", { name: mine })).status).toBe(401);
+  });
+
+  it("reads one restricted project across all twelve queries and loses access on the same PAT", async () => {
+    const { reader, owner, token, projectId, customerGroupId, membership, task, requirement, link, risk } = fixture();
+    const taskId = task("T"), requirementId = requirement("R", { stage: "程序开发", status: "confirmed" });
+    link(taskId, requirementId);
+    const riskId = risk("R");
+    const sourceDocumentId = db.insert(schema.sourceDocuments).values({
+      projectId, customerGroupId, title: "合成笔记", sourceType: "note", createdBy: owner.id,
+      occurredAt: new Date(), contentText: "合成笔记正文",
+    }).returning().get().id;
+    const project = { projectId }, file = { projectId, sourceDocumentId };
+    const calls = [
+      ["get_project", project, { id: projectId }],
+      ["list_project_tasks", project, { items: [{ id: taskId }] }],
+      [mine, project, { items: [{ id: taskId, requirements: [{ id: requirementId }] }] }],
+      [requirements, project, { projectId, items: [{ id: requirementId, tasks: [{ id: taskId }] }] }],
+      [risks, project, { projectId, items: [{ id: riskId }] }],
+      ["list_project_plan", project, { projectId, tasks: [{ id: taskId }] }],
+      ["get_project_gantt", project, { projectId, rows: [{ id: requirementId, taskIds: [taskId] }] }],
+      ["get_project_progress", project, { projectId, summary: { requirementCount: 1, total: 1 } }],
+      ["list_project_files", project, { projectId, items: [file] }],
+      ["get_project_file", file, { ...file, readMode: "text" }],
+      ["read_project_file", file, { ...file, status: "ok", text: "合成笔记正文" }],
+    ] as const;
+    const quote = issueAgentToken(reader.id, "quote", ["quote"]);
+    const before = businessSnapshot();
+    const filter = { search: "项目R" };
+    expect(await query(token, "list_projects", filter)).toMatchObject({ items: [{ id: projectId }] });
+    await denied(quote.token, "list_projects", filter);
+    for (const [name, args, expected] of calls) {
+      expect(await query(token, name, args), name).toMatchObject(expected);
+      await denied(quote.token, name, args);
+    }
+    expect(businessSnapshot()).toEqual(before);
+
+    db.update(schema.projectMembers).set({ leftAt: new Date() }).where(eq(schema.projectMembers.id, membership)).run();
+    expect(await query(token, "list_projects", filter)).toEqual(empty);
+    expect(await query(token, mine)).toEqual(empty);
+    for (const [name, args] of calls) await denied(token, name, args);
+    expect(await query(owner.pat.token, "read_project_file", file)).toMatchObject({ text: "合成笔记正文" });
   });
 
   it("applies membership and project visibility before pagination and rechecks the same PAT after revocation", async () => {
