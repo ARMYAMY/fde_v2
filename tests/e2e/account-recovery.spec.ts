@@ -1,5 +1,20 @@
 import { expect, test } from "@playwright/test";
 
+test("preserves internal spaces in existing local usernames when requesting help", async ({ page }) => {
+  await page.goto("/#/login");
+  const username = "test  member";
+  await page.locator("#auth-username").fill(username);
+  await page.getByRole("button", { name: "忘记密码？" }).click();
+  const copy = page.getByRole("button", { name: "复制申请说明" });
+  await expect(copy).toBeEnabled();
+  expect(await page.getByText(/工作台用户名为/).textContent()).toContain("「" + username + "」");
+  await page.getByLabel("工作台用户名").fill("test\u202emember");
+  await expect(copy).toBeDisabled();
+  await page.getByLabel("工作台用户名").fill(username);
+  await page.getByRole("button", { name: "返回登录" }).click();
+  await expect(page.locator("#auth-username")).toHaveValue(username);
+});
+
 test("password help never looks up a member or copies their password", async ({ page }, info) => {
   await page.goto("/#/login");
   const requests: string[] = [];

@@ -8,7 +8,7 @@ export function PasswordHelp({ initialName, onBack }: {
   const [name, setName] = useState(initialName);
   const [copy, setCopy] = useState<"idle" | "done" | "manual">("idle");
   const clean = name.trim();
-  const valid = !!clean && clean.length <= 50 && !/[\s\p{Cc}\p{Cf}]/u.test(clean);
+  const valid = !!clean && clean.length <= 50 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(clean);
   const request = valid ? "你好，我忘记了知行汇本地登录密码，工作台用户名为「" + clean +
     "」。请核实我的身份后协助重置，通过私密渠道单独交付临时密码。谢谢！" : "";
   return <section aria-labelledby="recovery-title" className="space-y-4 text-sm text-zinc-700">
@@ -21,8 +21,8 @@ export function PasswordHelp({ initialName, onBack }: {
         className="mt-2 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-red-100"
         value={name} onChange={e => { setName(e.target.value); setCopy("idle"); }} />
     </label>
-    {clean && !valid && <p role="alert">请检查用户名，不能包含空白或超过 50 个字符。</p>}
-    {request && <p className="select-all break-all rounded-lg bg-zinc-50 p-3 text-xs leading-5">{request}</p>}
+    {clean && !valid && <p role="alert">请检查用户名，不能包含控制字符、换行或超过 50 个字符。</p>}
+    {request && <p className="select-all whitespace-pre-wrap break-all rounded-lg bg-zinc-50 p-3 text-xs leading-5">{request}</p>}
     <button type="button" disabled={!request} className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#ed1c24] px-3 py-2 font-medium text-white hover:bg-red-700 disabled:opacity-50"
       onClick={async () => {
         try { await navigator.clipboard.writeText(request); setCopy("done"); }
