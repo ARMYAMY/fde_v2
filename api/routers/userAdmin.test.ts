@@ -79,6 +79,22 @@ describe("userAdmin router", () => {
     expect(JSON.stringify(db.select().from(schema.auditLogs).all())).not.toContain(temporary);
   });
 
+  it("does not infer local recovery from a GitHub link on an unknown source", async () => {
+    const admin = callerFor(createUser("admin", "account-admin"));
+    const entry = db.insert(schema.users).values({
+      username: "legacy-linked", source: "unrecognized", githubId: "800771", status: "approved",
+      passwordHash: hashPasswordSync("Original-Test-42!"), tokenVersion: 7,
+    }).returning().get();
+    const before = db.select().from(schema.auditLogs).all();
+    const list = await admin.userAdmin.list();
+    expect(list.find(row => row.id === entry.id)?.passwordRoute).toBe("unavailable");
+    expect(await callerFor(entry).auth.passwordRoute()).toBe("unavailable");
+    await expect(admin.userAdmin.resetPassword({ id: entry.id, newPassword: "Temporary-Test-421!" }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(db.select().from(schema.users).where(eq(schema.users.id, entry.id)).get()).toEqual(entry);
+    expect(db.select().from(schema.auditLogs).all()).toEqual(before);
+  });
+
   it("keeps old PATs revoked after reactivation and password reset", async () => {
     const admin = callerFor(createUser("admin", "owner"));
     const { id } = createUser("user", "reactivated");

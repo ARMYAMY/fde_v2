@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Copy, KeyRound } from "lucide-react";
 
 export function PasswordHelp({ initialName, onBack }: {
@@ -7,6 +7,7 @@ export function PasswordHelp({ initialName, onBack }: {
 }) {
   const [name, setName] = useState(initialName);
   const [copy, setCopy] = useState<"idle" | "done" | "manual">("idle");
+  const copyRevision = useRef(0);
   const clean = name.trim();
   const valid = !!clean && clean.length <= 50 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(clean);
   const request = valid ? "你好，我忘记了知行汇本地登录密码，工作台用户名为「" + clean +
@@ -19,14 +20,20 @@ export function PasswordHelp({ initialName, onBack }: {
     <label className="block text-xs font-medium">工作台用户名
       <input autoComplete="username" autoFocus maxLength={50} placeholder="输入用户名以生成申请说明"
         className="mt-2 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:ring-2 focus:ring-red-100"
-        value={name} onChange={e => { setName(e.target.value); setCopy("idle"); }} />
+        value={name} onChange={e => { copyRevision.current++; setName(e.target.value); setCopy("idle"); }} />
     </label>
     {clean && !valid && <p role="alert">请检查用户名，不能包含控制字符、换行或超过 50 个字符。</p>}
     {request && <p className="select-all whitespace-pre-wrap break-all rounded-lg bg-zinc-50 p-3 text-xs leading-5">{request}</p>}
     <button type="button" disabled={!request} className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#ed1c24] px-3 py-2 font-medium text-white hover:bg-red-700 disabled:opacity-50"
       onClick={async () => {
-        try { await navigator.clipboard.writeText(request); setCopy("done"); }
-        catch { setCopy("manual"); }
+        const revision = ++copyRevision.current;
+        setCopy("idle");
+        try {
+          await navigator.clipboard.writeText(request);
+          if (copyRevision.current === revision) setCopy("done");
+        } catch {
+          if (copyRevision.current === revision) setCopy("manual");
+        }
       }}><Copy className="size-4" />复制申请说明</button>
     <p role="status" className="text-xs text-zinc-600">{copy === "done" ? "已复制，请私发给管理员。系统不会自动发送。" :
       copy === "manual" ? "复制失败，请手动选中上面的说明并私发给管理员。" : "申请说明仅在此设备生成。请勿发送原密码或验证码。"}</p>
