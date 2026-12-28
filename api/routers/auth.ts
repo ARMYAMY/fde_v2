@@ -10,6 +10,7 @@ import { hashPassword } from "../services/passwords";
 
 import { checkRegisterAttempts, recordRegisterAttempt } from "../services/passwordAttempts";
 import { serializeLogoutCookie } from "../services/authCookie";
+import { passwordRoute } from "../../domain/identity/passwordRecovery";
 
 export const authRouter = createRouter({
   // ── 注册：默认 pending，待管理员审批 ──
@@ -57,6 +58,12 @@ export const authRouter = createRouter({
 
   // ── 当前登录用户信息 ──
   me: accountQuery.query(({ ctx }) => ({ user: ctx.user })),
+
+  passwordRoute: accountQuery.query(({ ctx }) => {
+    const row = getDb().select({ source: users.source, githubId: users.githubId, passwordHash: users.passwordHash })
+      .from(users).where(eq(users.id, ctx.user.id)).get();
+    return row ? passwordRoute(row) : "unavailable" as const;
+  }),
 
   // ── 修改自己的密码（改完全部旧 token 失效）──
   changePassword: accountQuery

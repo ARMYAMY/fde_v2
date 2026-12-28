@@ -34,7 +34,8 @@ export async function getSessionUserFromRequest(req: Request, allowPasswordChang
     if (!token) return null;
     const rows = await getDb().select().from(users).where(eq(users.id, token.userId)).limit(1);
     const u = rows[0];
-    if (!u || u.status !== "approved" || u.tokenVersion !== token.tokenVersion) return null;
+    if (!u || u.status !== "approved" || u.tokenVersion !== token.tokenVersion ||
+        (u.mustChangePassword && !token.passwordChangeOnly)) return null;
     return {
       id: u.id,
       username: u.username,

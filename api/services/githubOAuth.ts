@@ -448,9 +448,11 @@ export async function authenticateWithGithubCode(
   // 获取该用户的 tokenVersion 用于签发与校验
   const db = getSqliteClient();
   const row = db
-    .prepare("SELECT token_version FROM users WHERE id = ?")
-    .get(user.id) as { token_version: number } | undefined;
-  const tokenVersion = row?.token_version ?? 0;
+    .prepare("SELECT token_version, must_change_password, status FROM users WHERE id = ?")
+    .get(user.id) as { token_version: number; must_change_password: number; status: string } | undefined;
+  if (!row || row.status !== "approved" || row.must_change_password)
+    throw new GithubOAuthError("account_restricted", "请先通过工作台本地登录完成改密，或联系管理员", 403);
+  const tokenVersion = row.token_version;
 
   const token = await issueAccessToken(user.id, tokenVersion);
 
