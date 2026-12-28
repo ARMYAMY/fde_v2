@@ -132,17 +132,20 @@ describe("GitHub OAuth 2.0 Auth API（安全口径 2026-11-23）", () => {
   });
 
   describe("POST /api/auth/github/callback", () => {
-    it("绑定 GitHub 的成员需要先完成工作台强制改密", async () => {
-      testDb.prepare("INSERT INTO users (username,password_hash,role,status,github_id,must_change_password) VALUES (?,?,?,?,?,1)")
-        .run("linked", "fixture", "user", "approved", "334455");
+    it.each(["approved", "disabled", "pending", "rejected"])("GitHub 拒绝回调后保留本地资料和登录名 %s", async status => {
+      testDb.prepare("INSERT INTO users (username,password_hash,role,status,github_id,must_change_password) VALUES (?,?,?,?,?,?)")
+        .run("linked", "fixture", "user", status, "334455", status === "approved" ? 1 : 0);
+      const accounts = testDb.prepare("SELECT * FROM users ORDER BY id");
+      const before = accounts.all();
       const { state } = beginGithubOAuthState();
-      mockGithubLogin(334455, "linked");
+      mockGithubLogin(334455, "renamed", "Changed", "changed@example.invalid");
       const response = await app.request("/api/auth/github/callback", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code: "fixture", state }),
       });
       expect(response.status).toBe(403);
       expect(await response.json()).not.toHaveProperty("token");
+      expect(accounts.all()).toEqual(before);
     });
     it("未登记的 state 直接 401（CSRF 防护）", async () => {
       const res = await app.request("/api/auth/github/callback", {
