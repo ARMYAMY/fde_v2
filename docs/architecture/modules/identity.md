@@ -61,3 +61,7 @@
 本人接口仅返回自己的办理方式。管理员列表显示用户名、显示名、实名、来源、角色、状态、GitHub ID、最近登录与办理方式，不返回凭据。管理员重置在事务内重查管理员资格、目标状态与凭据版本，停用或未批准时拒绝。重置后旧会话及 PAT 失效，临时密码只能用于强制修改，改密后重新登录。只在本地改密完成后才允许关联的 GitHub 登录。既有独立业务授权保持不变。
 
 [身份规则](../../../domain/identity/passwordRecovery.ts) · [管理与撤销测试](../../../api/routers/userAdmin.test.ts) · [回调测试](../../../api/routes/authGithub.test.ts) · [登录页测试](../../../tests/e2e/account-recovery.spec.ts)。上线前以合成账号核验，外部服务的真实配置需由相应环境负责人确认。
+
+## 个人设置（#414）
+
+[个人中心](../../../src/pages/AccountCenter.tsx)与[系统设置](../../../src/pages/SystemSettings.tsx)共用个人资料与真实改密表单。强制改密时不加载个人资料和 Agent 接入。按融合原型，[头像](../../../src/features/auth/ProfileAvatar.tsx)裁为方形后只保存在当前站点、当前浏览器的账号 ID 下，换浏览器不会同步，公用设备请恢复默认并保存后再退出。角色与账号状态仍由服务端管理。验证见[个人设置回归](../../../tests/e2e/personal-profile.spec.ts)。
