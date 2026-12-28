@@ -11,8 +11,10 @@ import { hashPassword } from "../services/passwords";
 import { checkRegisterAttempts, recordRegisterAttempt } from "../services/passwordAttempts";
 import { serializeLogoutCookie } from "../services/authCookie";
 import { passwordRoute } from "../../domain/identity/passwordRecovery";
+import { recoveryProcedures } from "../interfaces/identity/recovery";
 
 export const authRouter = createRouter({
+  ...recoveryProcedures,
   // ── 注册：默认 pending，待管理员审批 ──
   register: publicQuery
     .input(

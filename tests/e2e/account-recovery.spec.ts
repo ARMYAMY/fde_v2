@@ -25,6 +25,16 @@ test("password help never looks up a member or copies their password", async ({ 
     await expect(page.getByRole("link", { name: "GitHub 找回密码" })).toHaveAttribute("href", "https://github.com/password_reset");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await info.attach("recovery-" + width, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await page.getByRole("button", { name: "使用已保存的恢复码" }).click();
+    await expect(page.getByLabel("一次性恢复码")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach("redeem-" + width, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await page.getByLabel("一次性恢复码").fill("unused-fixture");
+    await page.getByLabel("新密码", { exact: true }).fill("Fixture-Recovery-2026!");
+    await page.getByLabel("确认新密码").fill("different");
+    await page.getByRole("button", { name: "重置并返回登录" }).click();
+    await expect(page.getByRole("alert")).toContainText("两次新密码输入不一致");
+    await page.getByRole("button", { name: "改用管理员协助" }).click();
     await page.getByRole("button", { name: "返回登录" }).click();
     await expect(page.locator("#auth-password")).toHaveValue("");
   }

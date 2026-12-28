@@ -7,6 +7,7 @@ import { PASSWORD_HINT, passwordProblem } from '@contracts/passwordPolicy';
 
 import { Eye, EyeOff } from 'lucide-react';
 import { ProfileAvatar } from '@/features/auth/ProfileAvatar';
+import { RecoveryCodeSettings } from '@/features/auth/RecoveryCode';
 
 export default function AccountCenter() {
   const { user, logout } = useAuth();
@@ -90,5 +91,6 @@ export function PersonalSettings() {
         </button>
       </form>}
     </section>
+    {!user.passwordChangeOnly && local && <RecoveryCodeSettings key={user.id} />}
   </div>;
 }
