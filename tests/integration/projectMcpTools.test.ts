@@ -5,6 +5,8 @@ import * as schema from "@db/schema";
 import { migrateQuoteAgent } from "@db/quote-agent-schema";
 import { migrateQuoteMemory } from "@db/quote-memory-schema";
 import { migrateQuoteRetro } from "@db/quote-retro-schema";
+import { projectQueryNames } from "../support/projectMcpQueries";
+import { projectMcpTools } from "../../api/application/project/projectMcpTools";
 import { createApp } from "../../api/app";
 import { appRouter } from "../../api/router";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
@@ -137,6 +139,15 @@ function businessSnapshot() {
 }
 
 describe("project:read via MCP", () => {
+  it("exports exactly twelve distinct project queries independently of the public allowlist", () => {
+    expect(projectMcpTools.map(tool => tool.name)).toEqual(projectQueryNames);
+    expect(new Set(projectMcpTools.map(tool => tool.name)).size).toBe(12);
+    for (const tool of projectMcpTools) {
+      expect(tool.requiredScope).toBe("project:read");
+      expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
+    }
+  });
+
   it("discovers exactly three scoped tools with strict schemas, without changing quote access", async () => {
     const { reader, restricted: projectId } = fixture();
     const { token } = await reader.issue();
@@ -156,6 +167,35 @@ describe("project:read via MCP", () => {
     const both = await reader.issue(["project:read", "quote"]);
     expect((await invoke(both.token, "list_quote_baselines")).isError).toBe(false);
     expect(await query(both.token, "get_project", { projectId })).toMatchObject({ id: projectId });
+  });
+
+  it("adds only the independent download tool when enabled and restores the query list when disabled", async () => {
+    const { reader } = fixture();
+    const { token } = await reader.issue();
+    const quote = await reader.issue(["quote"]);
+    const list = async (pat: string) => (await discover(pat)).map(tool => tool.name);
+    const previous = env.featureProjectMcpDownload;
+    try {
+      env.featureProjectMcpDownload = true;
+      expect(await list(token)).toEqual([...names, "download_project_file"]);
+      expect(await list(quote.token)).not.toContain("download_project_file");
+      env.featureProjectMcpDownload = false;
+      expect(await list(token)).toEqual(names);
+    } finally {
+      env.featureProjectMcpDownload = previous;
+    }
+  });
+
+  it("rejects each unregistered query as unknown before dispatch, even with project:read", async () => {
+    const { reader, restricted: projectId } = fixture();
+    const { token, id } = await reader.issue();
+    const pending = projectQueryNames.filter(name => !names.includes(name));
+    for (const name of pending) await denied(token, name, { projectId });
+    const events = db.select().from(schema.auditLogs).where(eq(schema.auditLogs.action, "mcp.operation")).all()
+      .filter(row => row.entityId === id && row.actorUserId === reader.id);
+    expect(events.map(row => row.afterJson)).toEqual(
+      pending.map(() => ({ transport: "rpc", tool: "unknown", outcome: "denied" }))
+    );
   });
 
   it("attributes real project calls to the authenticated member and PAT without logging results", async () => {

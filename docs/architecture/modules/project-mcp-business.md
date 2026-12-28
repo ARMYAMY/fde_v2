@@ -1,6 +1,6 @@
 # 项目 MCP 业务查询（#396）
 
-本页补充 [M16 项目只读 MCP](project.md#项目只读-mcp383)。三个查询由[项目应用层](../../../api/application/project/mcp/businessQueries.ts)独立导出为 `projectMcpBusinessTools: readonly McpTool[]`。工具清单与注册分开维护，只有通过[公共接入](../../mcp-access.md)的正式注册后，客户端才能发现它们。
+本页补充 [M16 项目只读 MCP](project.md#项目只读-mcp383)。三个查询由[项目应用层](../../../api/application/project/mcp/businessQueries.ts)独立导出为 `projectMcpBusinessTools: readonly McpTool[]`。[项目统一导出](../../../api/application/project/projectMcpTools.ts)已包含本组，复用[只读工具校验](../../../api/application/project/mcp/readTool.ts)。只有通过[公共接入](../../mcp-access.md)的正式注册后，客户端才能发现它们。
 
 ## 调用链和数据边界
 
@@ -26,6 +26,6 @@
 
 ## 验收与回退
 
-[隔离集成测试](../../../tests/integration/projectMcpBusiness.test.ts)只在测试中把首批与本批工具放入同一注册器，用合成账号和内存数据库走真实 RPC。正式注册后还需在 Codex 验证发现、跨账号可见范围、撤权、翻页和原三项查询。独立工具测试不能代替该验收。
+[隔离集成测试](../../../tests/integration/projectMcpBusiness.test.ts)使用[统一测试装配](../../../tests/support/projectMcpQueries.ts)加载 12 项项目查询，用合成账号和内存库走真实 RPC。覆盖同一项目的关联任务、甘特图、进度、风险和资料正文，以及移除成员后原令牌无法继续读取受限项目。正式注册后还需在 Codex 验证发现、跨账号可见范围、撤权、翻页和原三项查询。独立工具测试不能代替该验收。
 
-回退时先解除公共注册及项目聚合对本批工具的引用，再撤回本批业务提交。若 #397 已依赖日期工具，应保留共享日期提交。无需迁移或修复业务数据。
+回退时先解除公共注册及项目聚合对本批工具的引用，再撤回本批业务提交。#397 同样使用日期工具，保留共享日期提交。无需迁移或修复业务数据。
