@@ -52,6 +52,24 @@ function callerFor(user: { id: number; role: string; username: string; displayNa
 }
 
 describe("userAdmin router", () => {
+  it("preserves old grants and denies unknown roles on repeated permission initialization", async () => {
+    const owner = createUser("admin", "existing-admin");
+    const old = createUser("user", "old-account");
+    const admin = callerFor(owner);
+    await admin.userAdmin.grantPermission({ userId: old.id, permission: "quote:approve" });
+    db.update(schema.users).set({ role: "unknown-role" }).where(eq(schema.users.id, old.id)).run();
+    const before = await admin.userAdmin.grants();
+    for (let pass = 0; pass < 2; pass++) {
+      migrateUserPermissions(sqlite);
+      const users = await admin.userAdmin.list();
+      expect(users.find(row => row.id === owner.id)?.role).toBe("admin");
+      const legacy = db.select().from(schema.users).where(eq(schema.users.id, old.id)).get()!;
+      expect(legacy.role).toBe("unknown-role");
+      await expect(callerFor(legacy).aiSettings.get()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(callerFor(legacy).userAdmin.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await admin.userAdmin.grants()).toEqual(before);
+    }
+  });
   it("keeps role changes separate from business grants and revokes old sessions exactly once", async () => {
     const owner = createUser("admin", "role-owner");
     const admin = callerFor(owner);

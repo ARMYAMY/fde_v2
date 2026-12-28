@@ -43,7 +43,9 @@ test("account recovery and explicit maintainer assignment preserve settings boun
     await expect(member.getByRole("heading", { name: "模型接口与兜底" })).toBeVisible();
     await member.reload();
     await expect(member.getByRole("heading", { name: "模型接口与兜底" })).toBeVisible();
-    for (const route of ["ai", "users"]) {
+    await expect(member.getByRole("tablist", { name: "系统设置内容" }).getByRole("tab"))
+      .toHaveText(["个人设置", "公共服务"]);
+    for (const route of ["ai", "users", "tools", "icons"]) {
       await member.goto("/#/system-settings/" + route);
       await expect(member).toHaveURL(/#\/dashboard$/);
     }
