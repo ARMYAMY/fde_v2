@@ -65,3 +65,11 @@
 ## 个人设置（#414）
 
 [个人中心](../../../src/pages/AccountCenter.tsx)与[系统设置](../../../src/pages/SystemSettings.tsx)共用个人资料与真实改密表单。强制改密时不加载个人资料和 Agent 接入。按融合原型，[头像](../../../src/features/auth/ProfileAvatar.tsx)裁为方形后只保存在当前站点、当前浏览器的账号 ID 下，换浏览器不会同步，公用设备请恢复默认并保存后再退出。角色与账号状态仍由服务端管理。验证见[个人设置回归](../../../tests/e2e/personal-profile.spec.ts)。
+
+## 成员角色与公共服务（#148、#151、#154）
+
+管理员在用户管理中显式为已启用成员分配维护者身份。存储复用 users.role 文本列，现有 admin、user 和独立报价合同授权均不回填。未识别角色按普通成员处理。部署前核对旧库是否已有 maintainer 字面值，有则先核实来源和成员资格。禁止按姓名批量赋权。角色变更递增凭据版本并保留审计，同值重提不重复更新，管理员不能降级自己。
+
+[共享角色定义](../../../contracts/accountRole.ts)与[设置页面](../../../src/pages/SystemSettings.tsx)按账号提供入口。普通成员保留个人设置。维护者可在公共服务读取、检测和调整现有模型、优先级与备用连接，不能新增或删除连接、改地址或密钥、操作全局停用开关。管理员保留原有 AI 中台、账号、人员、工具与审计管理。公共模型不授予项目或客户权限。后端在[配置接口](../../../api/routers/aiSettings.ts)和[模型服务](../../../api/services/aiServiceConfig.ts)分别验证角色、连接及保存时身份。角色撤销时先改回普通成员，代码回退不改变独立业务授权。
+
+[双账号回归](../../../tests/e2e/maintainer-settings.spec.ts) · [合成模型服务与接口测试](../../../tests/integration/aiServiceHttp.test.ts)。未接入原型中尚无正式业务接口的移交、回收和全局操作记录页。

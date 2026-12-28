@@ -1,3 +1,4 @@
+import { accountRoles, roleName, type AccountRole } from "@contracts/accountRole";
 import { PASSWORD_HINT, passwordProblem } from "@contracts/passwordPolicy";
 import { useState } from "react";
 import {
@@ -222,7 +223,7 @@ function RoleBadge({ role }: { role?: string }) {
       )}
     >
       <Icon className={cn("size-3", admin ? "text-red-500" : "text-zinc-400")} aria-hidden />
-      {admin ? "管理员" : "成员"}
+      {roleName(role)}
     </span>
   );
 }
@@ -255,7 +256,7 @@ type RowActionMenuProps = {
   busy: boolean;
   isSelf: boolean;
   onSetRealName: (user: UserRow) => unknown;
-  onSetRole: (user: UserRow, role: "admin" | "user") => unknown;
+  onSetRole: (user: UserRow, role: AccountRole) => unknown;
   onDisable: (user: UserRow) => unknown;
   onEnable: (user: UserRow) => unknown;
   onApproveAgain: (user: UserRow) => unknown;
@@ -284,14 +285,11 @@ function RowActionMenu({ user, busy, isSelf, onSetRealName, onSetRole, onDisable
           <FileText className="size-4 text-zinc-400" aria-hidden />设置真实姓名
         </DropdownMenuItem>
         <div aria-hidden className="my-1 h-px bg-zinc-100" />
-        <DropdownMenuItem
-          disabled={busy || isSelf || user.status !== "approved"}
-          onSelect={() => { void onSetRole(user, user.role === "admin" ? "user" : "admin"); }}
-          className="gap-2 text-[13px]"
-        >
-          {user.role === "admin" ? <UserRound className="size-4 text-zinc-400" aria-hidden /> : <ShieldCheck className="size-4 text-zinc-400" aria-hidden />}
-          {user.role === "admin" ? "设为成员" : "设为管理员"}
-        </DropdownMenuItem>
+        {accountRoles.filter(role => role !== user.role).map(role =>
+          <DropdownMenuItem key={role} disabled={busy || isSelf || user.status !== "approved"}
+            onSelect={() => { void onSetRole(user, role); }} className="gap-2 text-[13px]">
+            <ShieldCheck className="size-4 text-zinc-400" aria-hidden />设为{roleName(role)}
+          </DropdownMenuItem>)}
         <div aria-hidden className="my-1 h-px bg-zinc-100" />
         {user.status === "approved" && (
           <DropdownMenuItem
@@ -493,16 +491,14 @@ export default function UserAdmin() {
   const hasGrant = (user: UserRow, permission: string) =>
     grantsQuery.data?.some(grant => grant.userId === user.id && grant.permission === permission) ?? false;
 
-  const askSetRole = async (user: UserRow, role: "admin" | "user") => {
+  const askSetRole = async (user: UserRow, role: AccountRole) => {
     const confirmed = await confirmDialog({
-      title: role === "admin"
-        ? `将「${userLabel(user)}」设为管理员？`
-        : `取消「${userLabel(user)}」的管理员权限？`,
-      description: role === "admin"
-        ? "管理员默认拥有全部业务权限，该用户需要重新登录。"
-        : "取消后该用户回到普通成员，需要重新登录。",
-      confirmLabel: role === "admin" ? "设为管理员" : "设为成员",
-      tone: role === "admin" ? "brand" : "danger",
+      title: `将「${userLabel(user)}」设为${roleName(role)}？`,
+      description: (role === "admin" ? "管理员可管理账号和全部业务权限。" :
+        role === "maintainer" ? "维护者可以调整现有公共模型和连接优先级，不能管理其他账号。" :
+          "成员使用个人设置。") + "保留独立业务授权。旧会话和令牌失效，对方需要重新登录。",
+      confirmLabel: "设为" + roleName(role),
+      tone: "danger",
     });
     if (confirmed) setRoleMut.mutate({ id: user.id, role });
   };

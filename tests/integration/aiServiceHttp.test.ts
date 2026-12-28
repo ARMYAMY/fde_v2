@@ -307,6 +307,37 @@ afterAll(async () => {
 });
 
 describe("#41 authenticated shared configuration and real TCP relay", () => {
+  it("permits maintained models only on existing connections, retaining admin-only controls", async () => {
+    const admin = api((await account("admin")).token);
+    const maintainer = await account("maintainer");
+    const client = api(maintainer.token);
+    const first = await admin.aiSettings.endpointsSave.mutate({
+      expectedVersion: 0, endpoints: [{ label: "fixture", enabled: true, model: "test",
+        apiKey: secret, baseUrl: providerUrl }],
+    });
+    const view = await client.aiSettings.get.query();
+    expect(JSON.stringify(view)).not.toContain(secret);
+    const endpoint = { id: first.endpoints[0]!.id!, label: "fixture", enabled: true,
+      model: "other", baseUrl: providerUrl };
+    const expectedVersion = first.version;
+    const calls = requests.length;
+    for (const patch of [{ baseUrl: providerUrl + "/other" }, { apiKey: "test-only" }, { id: undefined }]) {
+      const data = { ...endpoint, ...patch };
+      await expect(client.aiSettings.endpointTest.mutate({ expectedVersion, endpoint: data }))
+        .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+      await expect(client.aiSettings.endpointsSave.mutate({ expectedVersion, endpoints: [data] }))
+        .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    }
+    await expect(client.aiSettings.disable.mutate({ expectedVersion })).rejects.toThrow();
+    await expect(client.aiSettings.openjiuwenStatus.query()).rejects.toThrow();
+    await expect(client.userAdmin.list.query()).rejects.toThrow();
+    await expect(api((await account("unknown")).token).aiSettings.get.query()).rejects.toThrow();
+    expect(requests.length).toBe(calls);
+    await client.aiSettings.endpointsSave.mutate({ expectedVersion, endpoints: [endpoint] });
+    expect((await admin.aiSettings.get.query()).endpoints[0]?.model).toBe("other");
+    await admin.userAdmin.setRole.mutate({ id: maintainer.id, role: "user" });
+    await expect(client.aiSettings.get.query()).rejects.toThrow();
+  });
   it("rejects unauthenticated and non-admin configuration calls before any model call", async () => {
     const member = await account();
     for (const client of [api(), api(member.token)]) {

@@ -38,7 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-type Props = { isAdmin: boolean };
+type Props = { isAdmin: boolean; maintainer?: boolean };
 
 /** 编辑态的一行连接：与 contracts 的 aiEndpointInputSchema 字段一一对应。 */
 type EndpointRowDraft = {
@@ -131,10 +131,10 @@ function EndpointChecksLine({ checks }: { checks: AiEndpointChecks | null }) {
  * 同构沿用主链路卡：状态/健康/参数收在一张卡，参数默认摘要、低频才展开编辑；
  * Key 加密落库、不回显；保存由服务端真实调用验证，全部不通才拒绝覆盖原配置。
  */
-export function SenseTimeSettingsCard({ isAdmin }: Props) {
+export function SenseTimeSettingsCard({ isAdmin, maintainer = false }: Props) {
   const utils = trpc.useUtils();
   const confirmDialog = useConfirm();
-  const settings = trpc.aiSettings.get.useQuery(undefined, { enabled: isAdmin, retry: false });
+  const settings = trpc.aiSettings.get.useQuery(undefined, { enabled: isAdmin || maintainer, retry: false });
 
   /**
    * 草稿只记「相对哪个服务端版本」：版本一变（保存成功/他人修改）就自动回到服务端数据，
@@ -178,7 +178,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
   const testOne = trpc.aiSettings.endpointTest.useMutation();
   const fetchModels = trpc.aiSettings.endpointModels.useMutation();
 
-  if (!isAdmin) return null;
+  if (!isAdmin && !maintainer) return null;
 
   const data = settings.data;
   const serverRows = data ? rowsFromServer(data.endpoints) : [];
@@ -195,6 +195,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
     thinkingDraft && data && thinkingDraft.version === data.version
       ? thinkingDraft.value
       : data?.thinkingEnabled ?? true;
+  const locked = maintainer && (state !== "configured" || list.some(row => row.id === null));
   const enabledCount = list.filter(row => row.enabled).length;
 
   const stateBadge: { tone: SettingsBadgeTone; text: string } =
@@ -397,13 +398,13 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <button type="button" onClick={handleSave} disabled={busy || !data || !list.length} className={settingsPrimaryButton}>
+          <button type="button" onClick={handleSave} disabled={locked || busy || !data || !list.length} className={settingsPrimaryButton}>
             {save.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ShieldCheck className="size-4" aria-hidden />}
             检测并保存
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" aria-label="更多操作" disabled={busy || !data} className={moreButtonClass}>
+              <button type="button" aria-label="更多操作" disabled={locked || busy || !data} className={moreButtonClass}>
                 {disable.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoreHorizontal className="size-4" aria-hidden />}
               </button>
             </DropdownMenuTrigger>
@@ -412,7 +413,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
                 <Sparkles className="size-4 text-zinc-400" aria-hidden />
                 逐条检测启用连接（不保存）
               </DropdownMenuItem>
-              {state !== "disabled" && (
+              {isAdmin && state !== "disabled" && (
                 <DropdownMenuItem
                   onSelect={() => { void handleDisable(); }}
                   className="gap-2 text-[13px] text-red-700 focus:bg-red-50 focus:text-red-700"
@@ -426,6 +427,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
         </div>
       </header>
 
+      {locked && data && <p className="px-5 py-2 text-xs text-zinc-600">请管理员先启用并保存公共连接。</p>}
       {settings.isLoading && !data ? (
         <div className="border-t border-zinc-100 px-5 py-2.5">
           <p role="status" className="flex items-center gap-1.5 text-xs text-zinc-500">
@@ -488,7 +490,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
               <button
                 type="button"
                 onClick={addRow}
-                disabled={busy || list.length >= MAX_ENDPOINTS}
+                disabled={maintainer || busy || list.length >= MAX_ENDPOINTS}
                 className={cn(textActionClass, "inline-flex items-center gap-1")}
               >
                 <Plus className="size-3" aria-hidden />添加连接
@@ -512,7 +514,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
               <p className="mt-1 text-[11px] leading-4 text-zinc-500">
                 至少添加一条连接并填写服务地址与 API Key，才能启用知识包、周报与录音转写。
               </p>
-              <button type="button" onClick={addRow} className={cn(settingsOutlineButton, "mt-3 h-8 px-3 text-xs")}>
+              <button type="button" onClick={addRow} disabled={maintainer} className={cn(settingsOutlineButton, "mt-3 h-8 px-3 text-xs")}>
                 <Plus className="size-3.5" aria-hidden />添加首选连接
               </button>
             </div>
@@ -551,7 +553,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
                     <button
                       type="button"
                       onClick={() => { void handleTestRow(row); }}
-                      disabled={busy || rowTesting}
+                      disabled={locked || busy || rowTesting}
                       className={cn(textActionClass, "inline-flex items-center gap-1 px-1")}
                     >
                       {rowTesting ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <RefreshCw className="size-3" aria-hidden />}
@@ -578,7 +580,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
                     <button
                       type="button"
                       onClick={() => removeRow(row.key)}
-                      disabled={busy || list.length === 1}
+                      disabled={maintainer || busy || list.length === 1}
                       aria-label={`移除连接 ${index + 1}`}
                       className={cn(textActionClass, "inline-flex items-center gap-1 px-1 text-red-600 hover:text-red-700 disabled:opacity-40")}
                     >
@@ -598,7 +600,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
                         type="text"
                         value={row.baseUrl}
                         onChange={event => updateRow(row.key, { baseUrl: event.target.value, models: [] })}
-                        disabled={busy}
+                        disabled={busy || maintainer}
                         placeholder="https://token.sensetime.com/api"
                         className={settingsInputClass}
                       />
@@ -617,7 +619,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
                         value={row.apiKey}
                         onChange={event => updateRow(row.key, { apiKey: event.target.value, checks: null })}
                         autoComplete="new-password"
-                        disabled={busy}
+                        disabled={busy || maintainer}
                         placeholder={row.hasKey ? "填写新值即替换；留空沿用已保存的 Key" : "尚未保存，请填写该连接的 API Key"}
                         className={settingsInputClass}
                       />
@@ -628,7 +630,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
                         <button
                           type="button"
                           onClick={() => { void handleFetchModels(row); }}
-                          disabled={busy || rowTesting}
+                          disabled={locked || busy || rowTesting}
                           className={textActionClass}
                         >
                           获取模型列表
@@ -749,7 +751,7 @@ export function SenseTimeSettingsCard({ isAdmin }: Props) {
           <p className="text-[11px] leading-4 text-zinc-500">
             保存前会逐条真实调用启用连接的首选模型与兜底模型；全部不通时保留原配置。
           </p>
-          <button type="button" onClick={handleSave} disabled={busy || !data || !list.length} className={cn(settingsPrimaryButton, "h-8 px-3 text-xs")}>
+          <button type="button" onClick={handleSave} disabled={locked || busy || !data || !list.length} className={cn(settingsPrimaryButton, "h-8 px-3 text-xs")}>
             {save.isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
             保存接口连接
           </button>

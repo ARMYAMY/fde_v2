@@ -1,6 +1,7 @@
+import { TRPCError } from "@trpc/server";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { aiServiceConfigs, auditLogs } from "@db/schema";
+import { aiServiceConfigs, auditLogs, users } from "@db/schema";
 import type {
   AiChainStep,
   AiChecks,
@@ -693,14 +694,35 @@ async function probeEndpoint(
   return { primary, fallback };
 }
 
+// Maintainers can select models on administrator-approved destinations only.
+// Reject edits before resolving stored credentials or contacting a provider.
+function requireManagedEndpoints(
+  role: string,
+  proposed: readonly { id?: number; apiKey?: string; baseUrl: string }[],
+  complete: boolean,
+) {
+  if (role === "admin") return;
+  const saved = endpointRows();
+  if (role !== "maintainer" || row()?.enabled === false ||
+      (complete && (proposed.length !== saved.length || new Set(proposed.map(item => item.id)).size !== saved.length)) ||
+      proposed.some(item => {
+        const endpoint = saved.find(entry => entry.id === item.id);
+        return !endpoint || item.apiKey !== undefined || item.baseUrl !== endpointBaseUrl(endpoint.baseUrl);
+      })) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "连接、地址、密钥和总开关由管理员维护" });
+  }
+}
+
 export async function testAiEndpoint(
   input: {
     endpoint: EndpointInput;
     thinkingEnabled?: boolean;
     expectedVersion: number;
   },
-  userId: number
+  userId: number,
+  role: string
 ) {
+  requireManagedEndpoints(role, [input.endpoint], false);
   const record = row();
   if ((record?.version ?? 0) !== input.expectedVersion)
     throw new AiServiceError(
@@ -722,8 +744,10 @@ export async function listEndpointModels(
     endpoint: { id?: number; baseUrl: string; apiKey?: string };
     expectedVersion: number;
   },
-  userId: number
+  userId: number,
+  role: string
 ) {
+  requireManagedEndpoints(role, [input.endpoint], false);
   const record = row();
   if ((record?.version ?? 0) !== input.expectedVersion)
     throw new AiServiceError(
@@ -763,8 +787,10 @@ export async function saveAiEndpoints(
     thinkingEnabled?: boolean;
     endpoints: EndpointInput[];
   },
-  userId: number
+  userId: number,
+  role: string
 ) {
+  requireManagedEndpoints(role, input.endpoints, true);
   const record = row();
   if ((record?.version ?? 0) !== input.expectedVersion)
     throw new AiServiceError(
@@ -794,6 +820,10 @@ export async function saveAiEndpoints(
   const now = new Date();
   const thinking = input.thinkingEnabled ?? record?.thinkingEnabled ?? aiDefaults().thinkingEnabled;
   getDb().transaction(tx => {
+    const current = tx.select({ role: users.role, status: users.status, restricted: users.mustChangePassword })
+      .from(users).where(eq(users.id, userId)).get();
+    if (!current || current.role !== role || current.status !== "approved" || current.restricted)
+      throw new TRPCError({ code: "FORBIDDEN", message: "账号权限已变化，请重新登录" });
     const kept = new Set<number>();
     drafts.forEach((draft, index) => {
       const values = {

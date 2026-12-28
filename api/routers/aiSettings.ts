@@ -1,3 +1,4 @@
+import { canManageModels } from "@contracts/accountRole";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
@@ -46,6 +47,7 @@ async function safe<T>(fn: () => T | Promise<T>) {
   try {
     return await fn();
   } catch (error) {
+    if (error instanceof TRPCError) throw error;
     if (error instanceof OpenJiuwenConfigError)
       throw new TRPCError({
         code: error.status === 409 ? "CONFLICT" : "BAD_REQUEST",
@@ -67,9 +69,13 @@ async function safe<T>(fn: () => T | Promise<T>) {
     });
   }
 }
+const modelSettings = protectedQuery.use(({ ctx, next }) => {
+  if (!canManageModels(ctx.user.role)) throw new TRPCError({ code: "FORBIDDEN", message: "需要公共服务维护权限" });
+  return next({ ctx });
+});
 export const aiSettingsRouter = createRouter({
   status: protectedQuery.query(() => aiServiceStatus()),
-  get: adminQuery.query(() => safe(aiAdminSettings)),
+  get: modelSettings.query(() => safe(aiAdminSettings)),
   test: adminQuery
     .input(configInputSchema)
     .mutation(({ input, ctx }) =>
@@ -94,15 +100,15 @@ export const aiSettingsRouter = createRouter({
     ),
 
   // —— 多连接（首选连接 → 兜底连接）+ 每条连接的首选/兜底模型 ——
-  endpointsSave: adminQuery
+  endpointsSave: modelSettings
     .input(aiEndpointsInputSchema)
-    .mutation(({ input, ctx }) => safe(() => saveAiEndpoints(input, ctx.user.id))),
-  endpointTest: adminQuery
+    .mutation(({ input, ctx }) => safe(() => saveAiEndpoints(input, ctx.user.id, ctx.user.role))),
+  endpointTest: modelSettings
     .input(aiEndpointTestInputSchema)
-    .mutation(({ input, ctx }) => safe(() => testAiEndpoint(input, ctx.user.id))),
-  endpointModels: adminQuery
+    .mutation(({ input, ctx }) => safe(() => testAiEndpoint(input, ctx.user.id, ctx.user.role))),
+  endpointModels: modelSettings
     .input(aiEndpointModelsInputSchema)
-    .mutation(({ input, ctx }) => safe(() => listEndpointModels(input, ctx.user.id))),
+    .mutation(({ input, ctx }) => safe(() => listEndpointModels(input, ctx.user.id, ctx.user.role))),
 
   // —— openJiuwen（AI 中台）配置：库配置优先、env 兜底；secret 只存密文 ——
   openjiuwenStatus: adminQuery.query(() => openJiuwenStatus()),
