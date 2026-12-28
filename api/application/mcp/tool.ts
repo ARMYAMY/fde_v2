@@ -2,6 +2,8 @@ import { TRPCError } from "@trpc/server";
 import type { AgentScope } from "@contracts/agentScopes";
 import type { SessionUser } from "../../context";
 import type { AgentPrincipal } from "../../services/quoteAgentService";
+import type { DownloadContext } from "../project/mcp/libraryTransfer";
+import { env } from "../../lib/env";
 import { getSqliteClient } from "../../queries/connection";
 import { recordAgentOperation } from "@db/repositories/identity/agentAudit";
 
@@ -11,12 +13,32 @@ export type McpTool = {
   description: string;
   inputSchema: { type: "object"; [key: string]: unknown };
   requiredScope: AgentScope;
-  execute: (user: Readonly<SessionUser>, args: Record<string, unknown>) => Promise<unknown>;
+  execute: (user: Readonly<SessionUser>, args: Record<string, unknown>, download?: DownloadContext) => Promise<unknown>;
 };
 
 type Transport = "rpc" | "rest";
+type ResolveCurrent = () => AgentPrincipal | null;
+const downloadTool = "download_project_file";
+
+function canDownload(actor: AgentPrincipal) {
+  return env.featureProjectMcpDownload && actor.scopes.includes("project:read");
+}
+
+function downloadContext(actor: AgentPrincipal, operationId: number, resolve?: ResolveCurrent): DownloadContext {
+  return Object.freeze({
+    tokenId: actor.tokenId, operationId,
+    revalidateProjectRead() {
+      const current = resolve?.();
+      if (!current || current.tokenId !== actor.tokenId || current.user.id !== actor.user.id)
+        throw new TRPCError({ code: "UNAUTHORIZED" });
+      if (!canDownload(current)) throw new TRPCError({ code: "FORBIDDEN" });
+      return Object.freeze({ ...current.user });
+    },
+  });
+}
 
 function permitted(actor: AgentPrincipal, tool: McpTool) {
+  if (tool.name === downloadTool) return tool.requiredScope === "project:read" && canDownload(actor);
   return tool.requiredScope !== "project:write" && actor.scopes.includes(tool.requiredScope);
 }
 
@@ -35,6 +57,20 @@ function finish(actor: AgentPrincipal, transport: Transport, name: string, opera
   }
 }
 
+// A pickup is a second authenticated operation, not a second tools/call.
+export function beginPickup(actor: AgentPrincipal, resolve: ResolveCurrent) {
+  const name = "redeem_project_file";
+  const operationId = audit(actor, "rest", name, "started");
+  function complete(outcome: "success" | "denied" | "error") {
+    finish(actor, "rest", name, operationId, outcome);
+  }
+  if (!canDownload(actor)) {
+    complete("denied");
+    throw new TRPCError({ code: "FORBIDDEN" });
+  }
+  return { context: downloadContext(actor, operationId, resolve), complete };
+}
+
 export function createToolRegistry(tools: readonly McpTool[]) {
   const registered = new Map<string, McpTool>();
   for (const tool of tools) {
@@ -49,7 +85,7 @@ export function createToolRegistry(tools: readonly McpTool[]) {
       audit(actor, transport, "tools/list", "success");
       return visible;
     },
-    async call(actor: AgentPrincipal, transport: Transport, name: unknown, args: unknown) {
+    async call(actor: AgentPrincipal, transport: Transport, name: unknown, args: unknown, resolve?: ResolveCurrent) {
       const tool = typeof name === "string" ? registered.get(name) : undefined;
       if (!tool || !permitted(actor, tool)) {
         audit(actor, transport, tool?.name ?? "unknown", "denied");
@@ -63,7 +99,11 @@ export function createToolRegistry(tools: readonly McpTool[]) {
             Object.keys(args).some(key => /^(actor|operator|user|currentuser|sessionuser|actinguser|runas)(user)?(id)?$|^role$/i.test(key.replace(/[_-]/g, "")))) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "请仅提供工具的业务参数" });
         }
-        result = await tool.execute(Object.freeze({ ...actor.user }), args as Record<string, unknown>);
+        const user = Object.freeze({ ...actor.user });
+        const input = args as Record<string, unknown>;
+        result = tool.name === downloadTool
+          ? await tool.execute(user, input, downloadContext(actor, operationId, resolve))
+          : await tool.execute(user, input);
       } catch (error) {
         const denied = error instanceof TRPCError && ["FORBIDDEN", "UNAUTHORIZED"].includes(error.code);
         finish(actor, transport, tool.name, operationId, denied ? "denied" : "error");

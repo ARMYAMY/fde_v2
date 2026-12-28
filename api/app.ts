@@ -23,9 +23,9 @@ export function createApp() {
   const app = new Hono<{ Bindings: HttpBindings }>();
   const uploadBodyLimit = bodyLimit({ maxSize: libraryRequestLimit });
   const normalBodyLimit = bodyLimit({ maxSize: 50 * 1024 * 1024 });
-  // Transcription authenticates first and bounds upload bytes/time itself.
+  // Authenticate before buffering. Redemption bounds its own stream to 1 KiB.
   app.use((c, next) => {
-    if (c.req.path === "/api/ai/transcribe") return next();
+    if (c.req.path === "/api/ai/transcribe" || c.req.path === "/api/mcp/project-files/redeem") return next();
     const limit = c.req.path === "/api/project-files/upload" ? uploadBodyLimit : normalBodyLimit;
     return limit(c, next);
   });

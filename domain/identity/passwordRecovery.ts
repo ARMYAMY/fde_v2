@@ -1,5 +1,6 @@
 /** Only an authenticated session or administrator may learn the result. */
 export function passwordRoute(account: { source: string; githubId: string | null; passwordHash: string }) {
+  if (!["local", "github", "keycloak"].includes(account.source)) return "unavailable" as const;
   if (account.source === "keycloak" && account.passwordHash === "!keycloak-mapped:no-local-credential")
     return "activate" as const;
   if (account.passwordHash === "oauth:github") return "github" as const;
@@ -9,5 +10,5 @@ export function passwordRoute(account: { source: string; githubId: string | null
         /^[a-f0-9]{64}$/.test(account.passwordHash)) return "local" as const;
     return "github" as const;
   }
-  return account.source === "local" || account.source === "keycloak" ? "local" as const : "unavailable" as const;
+  return "local" as const;
 }

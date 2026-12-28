@@ -130,6 +130,21 @@ it.each(["status='disabled'", "must_change_password=1", "token_version=token_ver
   await expect(as(null, "state").recoverPassword({ username: user.username, code: code!, newPassword })).rejects.toThrow("无法找回");
 });
 
+it("rejects issuance and use after a linked account moves to an unknown identity source", async () => {
+  sqlite.exec(accountRecoverySchema);
+  const user = member();
+  const owner = as(user);
+  const { code } = await owner.manageRecovery({ password, action: "issue" });
+  sqlite.prepare("UPDATE users SET source='future',github_id='890012' WHERE id=?").run(user.id);
+  const before = db.select().from(schema.auditLogs).all();
+  expect(await owner.recoveryStatus()).toEqual({ available: false, active: false });
+  await expect(owner.manageRecovery({ password, action: "issue" })).rejects.toThrow("无法找回");
+  await expect(as(null, "unknown-linked").recoverPassword({ username: user.username, code: code!, newPassword }))
+    .rejects.toThrow("无法找回");
+  expect(db.select().from(schema.users).get()).toMatchObject({ passwordHash: user.passwordHash, tokenVersion: 0 });
+  expect(db.select().from(schema.auditLogs).all()).toEqual(before);
+});
+
 it("limits recovery by source without locking sign-in", async () => {
   sqlite.exec(accountRecoverySchema);
   const { username } = member(), guest = as(null, "limit");

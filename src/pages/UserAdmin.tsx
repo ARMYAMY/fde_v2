@@ -785,7 +785,8 @@ export default function UserAdmin() {
                                   )}
                                 </p>
                                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-400">
-                                  <span className="truncate">@{user.username}</span>
+                                  <span className="whitespace-pre-wrap break-all">@{user.username}</span>
+                                  <span className="shrink-0">账号 ID {user.id}</span>
                                   {user.displayName && user.displayName !== user.realName && (
                                     <span className="truncate text-zinc-500">· 昵称: {user.displayName}</span>
                                   )}
@@ -1265,7 +1266,9 @@ export default function UserAdmin() {
               重置密码
             </DialogTitle>
             <DialogDescription className="text-[12px] leading-5 text-zinc-500 sm:pl-[38px]">
-              为「{resetTarget?.username}」设置工作台临时密码。旧会话和个人令牌将失效，下次登录必须改密。此操作不改变外部账号密码。
+              请核对账号 ID <strong>{resetTarget?.id}</strong> 和用户名「<bdi className="whitespace-pre-wrap break-all font-mono">{resetTarget?.username}</bdi>」。
+              {resetTarget?.realName && <span className="break-all">实名为「{resetTarget.realName}」。</span>}
+              设置临时密码后旧会话和个人令牌将失效，下次登录必须改密。此操作不改变外部账号密码。
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
