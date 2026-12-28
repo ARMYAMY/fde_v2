@@ -169,6 +169,23 @@ describe("project:read via MCP", () => {
     expect(await query(both.token, "get_project", { projectId })).toMatchObject({ id: projectId });
   });
 
+  it("adds only the independent download tool when enabled and restores the query list when disabled", async () => {
+    const { reader } = fixture();
+    const { token } = await reader.issue();
+    const quote = await reader.issue(["quote"]);
+    const list = async (pat: string) => (await discover(pat)).map(tool => tool.name);
+    const previous = env.featureProjectMcpDownload;
+    try {
+      env.featureProjectMcpDownload = true;
+      expect(await list(token)).toEqual([...names, "download_project_file"]);
+      expect(await list(quote.token)).not.toContain("download_project_file");
+      env.featureProjectMcpDownload = false;
+      expect(await list(token)).toEqual(names);
+    } finally {
+      env.featureProjectMcpDownload = previous;
+    }
+  });
+
   it("rejects each unregistered query as unknown before dispatch, even with project:read", async () => {
     const { reader, restricted: projectId } = fixture();
     const { token, id } = await reader.issue();
