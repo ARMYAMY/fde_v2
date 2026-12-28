@@ -37,6 +37,8 @@
 
 M05 客户概览布局（#272）：[正式页面](../../src/pages/CustomerDetail.tsx)保留查询、权限与路由，[概览组件](../../src/features/customer/CustomerOverview.tsx)组织原型板块，[资料映射](../../src/features/customer/customerOverviewModel.ts)保留单次来源并读取当前正式 POC／痛点模块。[模块查询](../../src/hooks/useCustomerModules.ts)为概览提供专属加载、错误和重试状态，读取失败时在模块区域提示重试，摘要、联系人及独立累计插槽继续显示。累计内容继续由既有入档任务接入插槽。验证入口为[组件](../../tests/customerOverview.test.tsx)、[字段映射](../../tests/customerOverviewModel.test.ts)和[四档页面回归](../../tests/e2e/customer-prototype.spec.ts)，[日期回归](../../tests/e2e/customer-visit-order.spec.ts)保留前序排序和来源断言，运行结果以本次隔离 CI 为准。
 
+M16 项目原件下载（#402）由[公共注册表](../../api/application/mcp/projectTools.ts)按开关接入。[取件路由](../../api/routes/mcpDownload.ts)经[令牌与操作审计](../../api/application/mcp/tool.ts)调用[项目侧核销](../../api/application/project/mcp/libraryTransfer.ts)，[公共接入测试](../../tests/integration/mcpDownloadAccess.test.ts)覆盖申请、取件、撤权和传输收尾。
+
 M16 项目只读 MCP（#383）从[工具定义](../../api/application/project/projectMcpTools.ts)进入[工作台概况](../../api/application/project/readProject.ts)和[分页读取](../../db/repositories/project/projectMcp.ts)。[项目模块卡](modules/project.md#项目只读-mcp383)记录公共授权边界和字段口径，[专项测试](../../tests/integration/projectMcpTools.test.ts)覆盖 RPC 调用及跨账号隔离。
 
 M16 [项目侧统一导出](../../api/application/project/projectMcpTools.ts)还包含[任务、需求和风险](modules/project-mcp-business.md)、[计划、甘特图和进度](../tasks/397-project-mcp-plan.md)、[资料清单、详情和正文](../tasks/401-project-mcp-library.md)，共 12 项查询。[公共名单](../../api/application/mcp/projectTools.ts)决定实际开放范围。[组合测试](../../tests/integration/projectMcpBusiness.test.ts)核对跨模块查询及撤权。
