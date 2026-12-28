@@ -27,7 +27,7 @@ export function quoteAgentConfig(
     case "codex":
       return {
         label: "~/.codex/config.toml",
-        text: `[mcp_servers.fde_quote]\nurl = ${quotedUrl}\nbearer_token_env_var = "FDE_QUOTE_TOKEN"`,
+        text: `[mcp_servers.fde_quote]\nurl = ${quotedUrl}\nbearer_token_env_var = "FDE_QUOTE_TOKEN"\ndisabled_tools = ["download_project_file"]`,
         hint: "合并到现有配置（Windows：%USERPROFILE%\\.codex\\config.toml），重启 Codex 后运行 /mcp 检查工具。",
       };
     case "hermes":
