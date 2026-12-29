@@ -1,10 +1,10 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { getDb } from "../../../api/queries/connection";
+import { getDb, type AppDatabase } from "../../../api/queries/connection";
 
 // Older unupgraded databases have no new grants. Never create tables on a read path.
-function hasRequests() {
-  return !!getDb().get(sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'`);
+function hasRequests(db: Pick<AppDatabase, "get"> = getDb()) {
+  return !!db.get(sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='access_requests'`);
 }
 
 // The decision itself is the durable grant. No separate cache or second write.
@@ -15,10 +15,12 @@ function grant(userId: number, kind: "customer" | "project") {
       AND grant_user.status='approved')`;
 }
 
-export function approvedCustomers(userId: number, groupId?: number): Set<number> {
-  if (!hasRequests()) return new Set();
+export function approvedCustomers(
+  userId: number, groupId?: number, db: Pick<AppDatabase, "get" | "all"> = getDb(),
+): Set<number> {
+  if (!hasRequests(db)) return new Set();
   const match = groupId == null ? sql`1=1` : sql`ar.object_id=${groupId}`;
-  const rows = getDb().all<{ id: number }>(sql`SELECT ar.object_id AS id FROM access_requests ar
+  const rows = db.all<{ id: number }>(sql`SELECT ar.object_id AS id FROM access_requests ar
     WHERE ${match} AND ${grant(userId, "customer")}`);
   return new Set(rows.map(row => row.id));
 }

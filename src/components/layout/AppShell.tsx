@@ -22,11 +22,20 @@ function WorkspaceShell() {
   const { user, isLoggedIn, isAdmin, logout } = useAuth();
   useEffect(() => { if (!isLoggedIn) navigate("/login", { replace: true }); }, [isLoggedIn, navigate]);
   const projectFlags = trpc.project.featureFlags.useQuery(undefined, { enabled: isLoggedIn, retry: false, staleTime: 5 * 60 * 1000 });
+  const badge = trpc.accessRequest.pendingCount.useQuery(undefined, {
+    enabled: isLoggedIn, retry: false, refetchInterval: 60_000, staleTime: 0,
+  });
+  const count = badge.data?.pendingCount;
   const visibleNavItems = visibleNavItemsFor(navItems, isAdmin, projectFlags.data?.projectSpace === true);
   const footer = <div className="space-y-2">
     {user && <div className="flex items-center gap-2">
+      <button type="button" title="信息中心" onClick={() => navigate("/access")}
+        aria-label={count ? "信息中心，待我审批 " + count + " 条" : "信息中心"}
+        className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600 hover:bg-red-100">
+        <User className="h-4 w-4" />
+        {!!count && <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-[10px] text-white">{count > 99 ? "99+" : count}</span>}
+      </button>
       <button type="button" title="个人中心" onClick={() => navigate("/account")} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600"><User className="h-4 w-4" /></span>
         <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-zinc-700">{user.displayName || user.username}</span>
           <span className="block text-[10px] text-zinc-400">个人中心 · {isAdmin ? "管理员" : "成员"}</span></span>
       </button>
