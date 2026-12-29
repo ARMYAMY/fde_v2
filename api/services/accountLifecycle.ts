@@ -4,6 +4,7 @@ import { auditLogs, users } from "@db/schema";
 import { getDb } from "../queries/connection";
 import { checkPasswordAttempts, clearAccountFailures, recordPasswordFailure } from "./passwordAttempts";
 import { hashPassword, verifyPassword } from "./passwords";
+import { passwordRoute } from "../../domain/identity/passwordRecovery";
 
 export const ACCOUNT_STATUSES = ["pending", "approved", "rejected", "disabled"] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
@@ -131,16 +132,30 @@ export function changeAccountRole(actor: AccountActor, targetId: number, role: "
 
 export async function resetAccountPassword(actor: AccountActor, targetId: number, newPassword: string) {
   const db = getDb();
-  const passwordHash = await hashPassword(newPassword);
-  return db.transaction((tx) => {
+  const before = db.select({ version: users.tokenVersion, hash: users.passwordHash })
+    .from(users).where(eq(users.id, targetId)).get();
+  if (!before) throw new TRPCError({ code: "NOT_FOUND", message: "用户不存在" });
+  const [passwordHash, previous] = await Promise.all([
+    hashPassword(newPassword), verifyPassword(newPassword, before.hash),
+  ]);
+  const updated = db.transaction((tx) => {
     const admin = getTargetOrThrow(tx, actor.id);
     if (admin.role !== "admin" || admin.status !== "approved" || admin.mustChangePassword) {
       throw new TRPCError({ code: "FORBIDDEN", message: "当前账号已无权重置密码" });
     }
     const target = getTargetOrThrow(tx, targetId);
+    if (target.tokenVersion !== before.version || target.passwordHash !== before.hash)
+      conflict("用户凭证已变化，请刷新后重新核实");
     if (target.role === "admin" && actor.id !== targetId) {
       throw new TRPCError({ code: "FORBIDDEN", message: "不能重置其他管理员的密码，请由该管理员自行修改" });
     }
+    const route = passwordRoute(target);
+    if (route === "github" || route === "unavailable")
+      throw new TRPCError({ code: "FORBIDDEN", message: "请通过原登录服务找回密码" });
+    if (target.status !== "approved")
+      throw new TRPCError({ code: "FORBIDDEN", message: "只有已启用的账号可以重置本地密码" });
+    if (previous.ok)
+      throw new TRPCError({ code: "BAD_REQUEST", message: "临时密码不能与原密码相同" });
     const result = tx
       .update(users)
       .set({
@@ -164,6 +179,8 @@ export async function resetAccountPassword(actor: AccountActor, targetId: number
       .run();
     return { success: true as const };
   }, { behavior: "immediate" });
+  clearAccountFailures(targetId);
+  return updated;
 }
 
 export async function changeOwnPassword(userId: number, oldPassword: string, newPassword: string, address = "") {
