@@ -1,3 +1,4 @@
+import { accessLifecycleRouter } from "./interfaces/access/lifecycle";
 import { accessRequestRouter } from "./interfaces/access/search";
 import { createRouter, publicQuery } from "./middleware";
 import { authRouter } from "./routers/auth";
@@ -53,6 +54,7 @@ export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
   auth: authRouter,
   accessRequest: accessRequestRouter,
+  accessLifecycle: accessLifecycleRouter,
   aiSettings: aiSettingsRouter,
   userAdmin: userAdminRouter,
   customer: customerRouter,

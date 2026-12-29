@@ -10,6 +10,8 @@ import {
 } from "vitest";
 import { eq } from "drizzle-orm";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
+import { accessLifecycleSchema } from "@db/access-lifecycle-schema";
+import { recordObjectChange } from "../application/access/lifecycle";
 import { accessRequestSchema } from "@db/access-request-schema";
 import * as schema from "@db/schema";
 import { normalizeCustomerGroupName } from "@db/customerGroupIdentity";
@@ -95,6 +97,126 @@ function createGroup(name: string) {
     .returning()
     .get();
 }
+
+describe("accessLifecycle", () => {
+  beforeEach(() => { sqlite.exec(accessLifecycleSchema); });
+  it("preserves customer decisions, cancels pending requests and requires an explicit review after recovery", async () => {
+    const owner = createUser("user", "owner");
+    const reviewer = callerFor(owner);
+    const reader = callerFor(createUser("user", "reader"));
+    const other = callerFor(createUser("user", "other"));
+    const revoked = callerFor(createUser("user", "revoked"));
+    const groupId = (await reviewer.customerGroup.createMaster({ name: "恢复客户" })).id;
+    const key = { objectType: "customer" as const, objectId: groupId };
+    const input = { ...key, reason: "查询" };
+    const apply = async (api: typeof reader) => {
+      const result = await api.accessRequest.submit(input);
+      if (result.status !== "pending") throw Error("expected pending");
+      return result.requestId;
+    };
+    const requestId = await apply(reader);
+    const revokedId = await apply(revoked);
+    const pendingId = await apply(other);
+    for (const id of [requestId, revokedId]) {
+      await reviewer.accessRequest.decide({ requestId: id, decision: "approved", note: "允许只读" });
+    }
+    const read = () => reader.customerGroup.getMaster({ groupId });
+    expect(await read()).toMatchObject({ canWrite: false });
+    const archive = () => reader.actionItem.confirmedArchive({ groupId });
+    expect(await archive()).toMatchObject({ groupId, items: [] });
+    const revoke = { requestId: revokedId, action: "revoke" as const };
+    await expect(other.accessLifecycle.reviewGrant(revoke)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await reviewer.accessLifecycle.reviewGrant(revoke);
+    await expect(revoked.customerGroup.getMaster({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(revoked.actionItem.confirmedArchive({ groupId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(reviewer.accessLifecycle.reviewGrant(revoke)).rejects.toMatchObject({ code: "CONFLICT" });
+    const before = sqlite.prepare("SELECT * FROM access_requests WHERE id=?").get(requestId);
+    const deletion = recordObjectChange(owner.id, key, "deleted", null);
+    expect(await read()).toBeNull();
+    await expect(archive()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await reader.customerGroup.list()).some(g => g.id === groupId)).toBe(false);
+    expect((await reader.customerGroup.directory()).some(g => g.id === groupId)).toBe(false);
+    await expect(other.accessRequest.submit(input)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(reviewer.accessRequest.decide({ requestId: pendingId, decision: "approved" })).rejects.toThrow();
+    recordObjectChange(owner.id, key, "restored", deletion.eventId);
+    expect((await reader.customerGroup.list()).find(g => g.id === groupId)).toEqual({ id: groupId, name: "恢复客户" });
+    await expect(archive()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(read()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(reviewer.accessLifecycle.reviewGrant({ requestId: revokedId, action: "reinstate" }))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await reviewer.accessLifecycle.reviewGrant({ requestId, action: "reinstate" });
+    expect(await archive()).toMatchObject({ groupId, items: [] });
+    expect(await read()).toMatchObject({ canWrite: false });
+    expect(sqlite.prepare("SELECT * FROM access_requests WHERE id=?").get(requestId)).toEqual(before);
+    expect(sqlite.prepare("SELECT status FROM access_requests WHERE id=?").pluck().get(pendingId)).toBe("cancelled");
+    expect(await apply(other)).not.toBe(pendingId);
+    expect(await apply(revoked)).not.toBe(revokedId);
+  });
+
+  it("keeps membership independent of revocation and rolls back cancellation on failure", async () => {
+    const owner = createUser("user", "leader");
+    const reader = createUser("user", "participant");
+    const reviewer = callerFor(owner);
+    const api = callerFor(reader);
+    const project = db.insert(schema.projects).values({ code: "P-11", name: "联合项目",
+      ownerUserId: owner.id, customerGroupId: createGroup("组").id, accessLevel: "restricted" }).returning().get();
+    const key = { objectType: "project" as const, objectId: project.id };
+    const submit = () => api.accessRequest.submit({ ...key, code: project.code, reason: "申请" });
+    const pending = await submit();
+    if (pending.status !== "pending") throw Error("expected pending");
+    const requestId = pending.requestId;
+    await reviewer.accessRequest.decide({ requestId, decision: "approved" });
+    const detail = () => api.project.get({ projectId: project.id });
+    expect((await detail()).abilities.canEdit).toBe(false);
+    sqlite.exec("CREATE TRIGGER fail_suspend BEFORE INSERT ON access_grant_events BEGIN SELECT RAISE(ABORT,'fixture'); END");
+    expect(() => recordObjectChange(owner.id,key,"deleted",null)).toThrow("fixture");
+    expect(sqlite.prepare("SELECT count(*) FROM access_object_events").pluck().get()).toBe(0);
+    sqlite.exec("DROP TRIGGER fail_suspend");
+    await reviewer.accessLifecycle.reviewGrant({ requestId, action: "revoke" });
+    await expect(detail()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const next = await submit();
+    if (next.status !== "pending") throw Error("expected pending");
+    await reviewer.accessRequest.decide({ requestId: next.requestId, decision: "approved" });
+    db.insert(schema.projectMembers).values({ projectId: project.id, userId: reader.id, createdBy: owner.id, role: "fde" }).run();
+    await reviewer.accessLifecycle.reviewGrant({ requestId: next.requestId, action: "revoke" });
+    expect((await detail()).abilities.canEdit).toBe(true);
+  });
+
+  it.each(["internal", "confidential"])("restores %s projects separately from membership, clearance and broad visibility", async level => {
+    const owner = createUser("user", "manager");
+    const reviewer = callerFor(owner);
+    const member = createUser("user", "member");
+    const other = callerFor(createUser("user", "other"));
+    const admin = callerFor(createUser("admin", "admin"));
+    const projectId = db.insert(schema.projects).values({ code: "P-12", name: "恢复项目",
+      customerGroupId: createGroup("客户").id, ownerUserId: owner.id, accessLevel: level }).returning().get().id;
+    const key = { objectType: "project" as const, objectId: projectId };
+    const membershipId = db.insert(schema.projectMembers).values({ projectId, userId: member.id, role: "fde",
+      createdBy: owner.id, canViewConfidential: 1 }).returning().get().id;
+    db.insert(schema.projectMembers).values({ projectId, userId: owner.id, role: "fde",
+      createdBy: owner.id, canViewConfidential: 1 }).run();
+    const view = () => callerFor(member).project.get({ projectId });
+    const deleted = recordObjectChange(owner.id,key,"deleted",null);
+    await expect(view()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const restorationId = recordObjectChange(owner.id,key,"restored",deleted.eventId).eventId;
+    await expect(view()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(other.project.get({ projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const review = { membershipId, deletionId: deleted.eventId, restore: true, confirmConfidential: false };
+    await expect(admin.accessLifecycle.reviewMembership(review)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    if (level === "confidential") {
+      await expect(reviewer.accessLifecycle.reviewMembership(review)).rejects.toMatchObject({ code: "CONFLICT" });
+    }
+    await reviewer.accessLifecycle.reviewMembership({ ...review, confirmConfidential: level === "confidential" });
+    expect((await view()).abilities.canEdit).toBe(true);
+    const reopen = { projectId, restorationId };
+    await expect(admin.accessLifecycle.reopenProject(reopen)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    if (level === "internal") {
+      await reviewer.accessLifecycle.reopenProject(reopen);
+      expect((await other.project.get({ projectId })).abilities.canEdit).toBe(false);
+    }
+    await expect(reviewer.accessLifecycle.reopenProject(reopen)).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+});
 
 describe("accessRequest.searchTargets", () => {
   it("limits directory results to approved fields and pages by stable group ID", async () => {
@@ -357,6 +479,20 @@ describe("accessRequest.decide", () => {
     expect(await fresh.accessRequest.submit(input)).toEqual({ status: "already_readable" });
     await expect(fresh.customerGroup.updateMaster({ groupId, name: "不能改名" })).rejects.toMatchObject(forbidden);
     await expect(fresh.stakeholder.delete({ id: item.id })).rejects.toMatchObject(forbidden);
+    const stage = db.insert(schema.stages).values({ name: "初筛", order: 1, stageType: "opportunity" }).returning().get();
+    const snapshot = () => ({
+      group: db.select().from(schema.customerGroups).where(eq(schema.customerGroups.id, groupId)).get(),
+      visit: db.select().from(schema.customers).where(eq(schema.customers.id, visit.id)).get(),
+      stages: db.select().from(schema.customerStageHistory).all(),
+      states: db.select().from(schema.businessStateHistory).all(),
+    });
+    const before = snapshot();
+    await expect(fresh.customer.updateStage({ customerId: visit.id, stageId: stage.id })).rejects.toMatchObject(forbidden);
+    await expect(fresh.customerGroup.setStage({ groupId, stageId: stage.id })).rejects.toMatchObject(forbidden);
+    await expect(fresh.customerGroup.setBusinessState({ groupId, primaryBusinessState: "project" }))
+      .rejects.toMatchObject(forbidden);
+    await expect(fresh.customerGroup.convertToProject({ groupId })).rejects.toMatchObject(forbidden);
+    expect(snapshot()).toEqual(before);
     await expect(fresh.project.get({ projectId: groupId })).rejects.toMatchObject(hidden);
     sqlite.prepare("UPDATE access_requests SET status='cancelled' WHERE id=?").run(requestId);
     await expect(fresh.customerGroup.getMaster({ groupId })).rejects.toMatchObject(forbidden);
@@ -469,6 +605,16 @@ describe("accessRequest.decide", () => {
       .rejects.toMatchObject(forbidden);
     expect(sqlite.prepare("SELECT count(*) FROM quote_memory_notes").pluck().get()).toBe(0);
     expect(sqlite.prepare("SELECT count(*) FROM quote_contract_ai_reviews").pluck().get()).toBe(0);
+    // A previous review by the same person must also survive a loss of contribution rights.
+    sqlite.prepare(`INSERT INTO quote_contract_ai_reviews
+      (contract_id,user_id,author_name,revision_no,edit_token,source,result_json,created_at,updated_at)
+      VALUES (?,?,'原作者',0,'previous','rule','{}',1,1)`).run(target.id, reader.id);
+    const reviews = () => sqlite.prepare("SELECT * FROM quote_contract_ai_reviews ORDER BY id").all();
+    const previous = reviews();
+    await expect(api.quoteContract.aiReview({ contractId: target.id })).rejects.toMatchObject(forbidden);
+    await expect(executeQuoteAiTask("contractReview", review, reader.id, new AbortController().signal))
+      .rejects.toMatchObject(forbidden);
+    expect(reviews()).toEqual(previous);
     await assertQuoteContribution(owner, quoteId);
     await assertContractContribution(owner, target.id);
     sqlite.prepare("INSERT INTO user_permissions (user_id,permission,granted_by) VALUES (?, 'quote:approve',?)")

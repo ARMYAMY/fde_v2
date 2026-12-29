@@ -1,4 +1,4 @@
-import { approvedProjectScope } from "../../db/repositories/access/grants";
+import { approvedProjectScope, availableObject } from "../../db/repositories/access/grants";
 import { sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { projects, quotes } from "@db/schema";
@@ -20,7 +20,7 @@ type ProjectIdColumn = SQL | SQLiteColumn;
 
 /** SQL counterpart of domain/project/access.ts. Unknown levels grant no member access. */
 function readableProject(actor: AccessActor, id: ProjectIdColumn, level: ProjectIdColumn, owner: ProjectIdColumn, includeGrants = true): SQL {
-  return sql`(
+  return sql`(${availableObject("project", id) ?? sql`1`} AND (
     ${level} = 'internal'
     OR (${level} = 'restricted' AND ${includeGrants ? approvedProjectScope(actor.id, id) : sql`0`})
     OR (${level} = 'confidential' AND ${owner} = ${actor.id})
@@ -34,7 +34,7 @@ function readableProject(actor: AccessActor, id: ProjectIdColumn, level: Project
           OR (${level} = 'confidential' AND (pm_scope.role = 'owner' OR pm_scope.can_view_confidential = 1))
         )
     )
-  )`;
+  ))`;
 }
 
 function projectReadScope(actor: AccessActor, projectIdColumn: ProjectIdColumn): SQL {
@@ -47,12 +47,12 @@ function projectReadScope(actor: AccessActor, projectIdColumn: ProjectIdColumn):
 
 // Creating a quote is not a read. A grant must not expand the set of writable links.
 export function quoteProjectLinkScope(actor: AccessActor): SQL | undefined {
-  if (actor.role === "admin") return undefined;
+  if (actor.role === "admin") return availableObject("project", projects.id);
   return readableProject(actor, projects.id, projects.accessLevel, projects.ownerUserId, false);
 }
 
 export function projectScope(actor: AccessActor): SQL | undefined {
-  if (actor.role === "admin") return undefined;
+  if (actor.role === "admin") return availableObject("project", projects.id);
   return readableProject(actor, projects.id, projects.accessLevel, projects.ownerUserId);
 }
 
