@@ -10,7 +10,7 @@ vi.mock("../queries/connection", async () => {
   const db = drizzle(sqlite);
   return { getDb: () => db, getSqliteClient: () => sqlite };
 });
-vi.mock("./passwords", () => ({ hashPassword: vi.fn(), verifyPassword: vi.fn(async () => ({ ok: true, needUpgrade: false })) }));
+vi.mock("./passwords", () => ({ hashPassword: vi.fn(), verifyPassword: vi.fn(async (password: string) => ({ ok: password === "old", needUpgrade: false })) }));
 
 import { getDb, getSqliteClient } from "../queries/connection";
 import { hashPassword } from "./passwords";

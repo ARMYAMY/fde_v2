@@ -19,6 +19,10 @@ vi.mock("../queries/connection", async importOriginal => {
 import { appRouter } from "../router";
 import { getDb, getSqliteClient } from "../queries/connection";
 import { verifyPassword } from "../services/passwords";
+import { hashPasswordSync } from "../services/passwords";
+import { MAPPED_ACCOUNT_PASSWORD_HASH } from "../services/memberProvisioning";
+import { issueAgentToken, resolveAgentToken } from "../services/quoteAgentService";
+import { migrateQuoteAgent } from "@db/quote-agent-schema";
 
 const db = getDb();
 const sqlite = getSqliteClient();
@@ -28,6 +32,7 @@ beforeAll(async () => {
   const current = await generateSQLiteDrizzleJson(schema);
   for (const statement of await generateSQLiteMigration(empty, current)) sqlite.exec(statement);
   migrateUserPermissions(sqlite);
+  migrateQuoteAgent(sqlite);
 }, 30_000);
 
 beforeEach(() => sqlite.exec("SAVEPOINT user_admin_test"));
@@ -47,6 +52,64 @@ function callerFor(user: { id: number; role: string; username: string; displayNa
 }
 
 describe("userAdmin router", () => {
+  it("routes password recovery by actual credential and never exposes its hash", async () => {
+    const admin = callerFor(createUser("admin", "owner"));
+    const insert = (username: string, source: string, passwordHash: string) =>
+      db.insert(schema.users).values({ username, source, passwordHash, status: "approved", role: "user" }).returning().get();
+    const temporary = "Account-Fixture-Temp-42";
+    const github = insert("external", "github", "oauth:github");
+    const linked = insert("dual", "github", hashPasswordSync("Account-Fixture-Original-42"));
+    const mapped = insert("mapped", "keycloak", MAPPED_ACCOUNT_PASSWORD_HASH);
+    const unknown = insert("unknown", "future", "unsupported");
+    const rows = await admin.userAdmin.list();
+    expect(rows.every(row => !("passwordHash" in row))).toBe(true);
+    expect(rows.map(row => row.passwordRoute)).toEqual(["local", "github", "local", "activate", "unavailable"]);
+    const reset = (id: number) => admin.userAdmin.resetPassword({ id, newPassword: temporary });
+    for (const entry of [github, unknown]) await expect(reset(entry.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(callerFor(mapped).userAdmin.resetPassword({ id: linked.id, newPassword: temporary }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const entry of [linked, mapped]) {
+      await reset(entry.id);
+      expect(await callerFor(entry).auth.passwordRoute()).toBe("local");
+      const fresh = db.select().from(schema.users).where(eq(schema.users.id, entry.id)).get()!;
+      expect(fresh).toMatchObject({ role: "user", status: "approved", mustChangePassword: true, tokenVersion: 1 });
+      expect((await verifyPassword(temporary, fresh.passwordHash)).ok).toBe(true);
+      await expect(reset(entry.id)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(JSON.stringify(db.select().from(schema.auditLogs).all())).not.toContain(temporary);
+  });
+
+  it("does not infer local recovery from a GitHub link on an unknown source", async () => {
+    const admin = callerFor(createUser("admin", "account-admin"));
+    const entry = db.insert(schema.users).values({
+      username: "legacy-linked", source: "unrecognized", githubId: "800771", status: "approved",
+      passwordHash: hashPasswordSync("Original-Test-42!"), tokenVersion: 7,
+    }).returning().get();
+    const before = db.select().from(schema.auditLogs).all();
+    const list = await admin.userAdmin.list();
+    expect(list.find(row => row.id === entry.id)?.passwordRoute).toBe("unavailable");
+    expect(await callerFor(entry).auth.passwordRoute()).toBe("unavailable");
+    await expect(admin.userAdmin.resetPassword({ id: entry.id, newPassword: "Temporary-Test-421!" }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(db.select().from(schema.users).where(eq(schema.users.id, entry.id)).get()).toEqual(entry);
+    expect(db.select().from(schema.auditLogs).all()).toEqual(before);
+  });
+
+  it("keeps old PATs revoked after reactivation and password reset", async () => {
+    const admin = callerFor(createUser("admin", "owner"));
+    const { id } = createUser("user", "reactivated");
+    const issue = () => issueAgentToken(id, "recovery fixture", ["project:read"]).token;
+    const first = issue();
+    expect(resolveAgentToken(first)?.user.id).toBe(id);
+    await admin.userAdmin.disable({ id });
+    const input = { id, newPassword: "Reset-Fixture-Changed-33" };
+    await expect(admin.userAdmin.resetPassword(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await admin.userAdmin.enable({ id });
+    expect(resolveAgentToken(first)).toBeNull();
+    const second = issue();
+    await admin.userAdmin.resetPassword(input);
+    expect(resolveAgentToken(second)).toBeNull();
+  });
   it("lists users and counts pending registrations", async () => {
     const admin = createUser("admin", "admin-1");
     const u1 = createUser("user", "member-1", "approved");

@@ -22,6 +22,7 @@ import {
   type KnowledgeCustomerScope,
 } from "../services/knowledgeCustomerScope";
 import { runStructuredQuery, type StructuredQueryResult } from "../services/knowledgeQuery";
+import { createContactPrivacyProjection } from "../application/customer/contactPrivacyProjection";
 
 function buildEvidencePack(sources: KnowledgeSource[]): string {
   return sources
@@ -113,7 +114,7 @@ export const knowledgeBaseRouter = createRouter({
           hint: null,
         };
       }
-      const structured = policy.intent
+      let structured = policy.intent
         ? runStructuredQuery(policy.intent, input.query, customerScope)
         : null;
       let sources: KnowledgeSource[];
@@ -151,32 +152,59 @@ export const knowledgeBaseRouter = createRouter({
         };
       }
 
+      const privacy = createContactPrivacyProjection();
+      sources = sources.map(source => source.customerGroupId != null
+        ? privacy.forGroup(source.customerGroupId, source)
+        : source.customerId != null ? privacy.forVisit(source.customerId, source) : source);
+      if (structured) structured = {
+        ...structured,
+        rows: structured.rows.map(row => typeof row.customer_group_id === "number"
+          ? privacy.forGroup(row.customer_group_id, row)
+          : typeof row.customer_id === "number" ? privacy.forVisit(row.customer_id, row) : row),
+        sources,
+      };
+      // Re-read settings after an awaited model call: an in-flight answer must
+      // not reveal a name after the owner has enabled anonymity.
+      const publicResult = <T extends { answer: string; sources: KnowledgeSource[]; structuredSummary: string | null; hint: string | null }>(value: T): T => {
+        const current = createContactPrivacyProjection();
+        let text = { answer: value.answer, structuredSummary: value.structuredSummary, hint: value.hint };
+        for (const groupId of new Set(sources.flatMap(source => source.customerGroupId != null ? [source.customerGroupId] : []))) {
+          text = current.forGroup(groupId, text);
+        }
+        for (const visitId of new Set(sources.flatMap(source => source.customerGroupId == null && source.customerId != null ? [source.customerId] : []))) {
+          text = current.forVisit(visitId, text);
+        }
+        return { ...value, ...text, sources: value.sources.map(source => source.customerGroupId != null
+          ? current.forGroup(source.customerGroupId, source)
+          : source.customerId != null ? current.forVisit(source.customerId, source) : source) };
+      };
+
       if (
         customerScope &&
         sourceTypes.length &&
         !sources.some((source) => sourceTypes.includes(source.sourceType as KnowledgeSourceType))
       ) {
         const answer = noDataAnswer(customerScope, null, sourceTypes)!;
-        return {
+        return publicResult({
           answer,
           sources: [],
           routeType: policy.routeType,
           degraded: false,
           structuredSummary: null,
           hint: null,
-        };
+        });
       }
 
       if (!sources.length) {
         const scopedNoData = noDataAnswer(customerScope, unmatchedMention, sourceTypes);
-        return {
+        return publicResult({
           answer: scopedNoData ?? fallbackAnswer(policy.routeType, sources, structured),
           sources,
           routeType: policy.routeType,
           degraded: false,
           structuredSummary: structured?.description ?? null,
           hint: scopedNoData ? scopedNoData : null,
-        };
+        });
       }
 
       const structuredData = structured
@@ -197,23 +225,23 @@ export const knowledgeBaseRouter = createRouter({
           ],
           { temperature: 0.1, maxTokens: 1800 },
         );
-        return {
+        return publicResult({
           answer,
           sources,
           routeType: policy.routeType,
           degraded: false,
           structuredSummary: structured?.description ?? null,
           hint: null,
-        };
+        });
       } catch {
-        return {
+        return publicResult({
           answer: fallbackAnswer(policy.routeType, sources, structured),
           sources,
           routeType: policy.routeType,
           degraded: true,
           structuredSummary: structured?.description ?? null,
           hint: null,
-        };
+        });
       }
     }),
 
