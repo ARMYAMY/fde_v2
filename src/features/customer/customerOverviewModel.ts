@@ -1,4 +1,6 @@
 import { normalizeStakeholdersForSave } from '@contracts/stakeholders';
+import { cumulativeOverviewModel } from './cumulativeOverviewModel';
+import type { CumulativeOverviewModel, CumulativeOverviewRead } from './cumulativeOverviewModel';
 
 export interface CustomerOverviewModel {
   summary: string;
@@ -9,6 +11,7 @@ export interface CustomerOverviewModel {
   contacts: { name: string; role: string; concerns: string[]; attitude: string; quote: string }[];
   procurement: { label: string; value: string }[];
   sourceLabel: string;
+  cumulative?: CumulativeOverviewModel;
 }
 
 interface OverviewVisit {
@@ -70,5 +73,14 @@ export function customerOverviewModel(visit?: OverviewVisit, modules: OverviewMo
     sourceLabel: visit
       ? `${visit.visitNumber ? `第 ${visit.visitNumber} 次拜访` : '沟通记录'} · ${overviewVisitDate(visit)} · 单次沟通资料`
       : '暂无已整理的沟通资料',
+  };
+}
+
+// Explicit cumulative mode: never supply a visit or reuse its missing fields.
+export function customerCumulativeOverviewModel(customerGroupId: number, read: CumulativeOverviewRead): CustomerOverviewModel {
+  return {
+    ...customerOverviewModel(),
+    sourceLabel: '已确认累计档案',
+    cumulative: cumulativeOverviewModel(customerGroupId, read),
   };
 }

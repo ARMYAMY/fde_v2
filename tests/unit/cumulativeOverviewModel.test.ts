@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FactField, KnowledgeSnapshot, Source } from '@contracts/customerKnowledge';
 import { cumulativeOverviewModel } from '../../src/features/customer/cumulativeOverviewModel';
+import { customerCumulativeOverviewModel } from '../../src/features/customer/customerOverviewModel';
 
 const groupId = 41;
 const firstVisit: Source = { visitId: 101, batchId: 201, version: 1 };
@@ -180,5 +181,45 @@ describe('客户累计概览的完整快照只读投影', () => {
     expect(model.sections.contacts.items[0].value).toBe('联系人姓名已匿名');
     expect(model.sections.contacts.items[0]).not.toHaveProperty('actions');
     expect(model).not.toHaveProperty('canEdit');
+  });
+});
+
+describe('客户累计概览模型入口', () => {
+  it('显式累计入口保留完整快照与来源，旧展示字段不填单访或猜结构', () => {
+    const input = snapshot([
+      fact('overview', 'main', '累计客户总览', [firstVisit], 2),
+      fact('contact', 'contact-1', '联系人姓名已匿名；角色尚未结构化'),
+    ]);
+    const before = JSON.stringify(input);
+    const model = customerCumulativeOverviewModel(groupId, { status: 'ready', snapshot: input });
+    expect(model).toMatchObject({
+      summary: '', needs: [], workflow: '', businessPains: [], scenes: [], contacts: [], procurement: [],
+    });
+    expect(model.sourceLabel).toContain('已确认累计');
+    expect(model.cumulative).toMatchObject({
+      status: 'ready', customerGroupId: groupId, snapshotVersion: input.snapshotVersion,
+      sections: {
+        summary: { items: [{ itemId: 'main', revision: 2, value: '累计客户总览', sourceRefs: [firstVisit] }] },
+        contacts: { items: [{ value: '联系人姓名已匿名；角色尚未结构化' }] },
+        workflow: { status: 'unsupported' }, statements: { status: 'unsupported' },
+        procurement: { status: 'unsupported' }, nextActions: { status: 'unsupported' },
+      },
+    });
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it.each(['not-connected', 'loading', 'error'] as const)('累计模型保留 %s 状态而不提供旧展示值', status => {
+    const model = customerCumulativeOverviewModel(groupId, { status });
+    expect(model.cumulative).toEqual({ status, customerGroupId: groupId });
+    expect(model.summary).toBe('');
+    expect(model.scenes).toEqual([]);
+    expect(model.contacts).toEqual([]);
+  });
+
+  it('异客户读取失败与成功无可见内容可区分', () => {
+    const input = snapshot([fact('need', 'n', '合成客户内容')]);
+    expect(customerCumulativeOverviewModel(42, { status: 'ready', snapshot: input }).cumulative).toEqual({ status: 'error', customerGroupId: 42 });
+    const empty = customerCumulativeOverviewModel(groupId, { status: 'ready', snapshot: { ...input, items: [] } });
+    expect(empty.cumulative).toMatchObject({ status: 'empty', snapshotVersion: input.snapshotVersion });
   });
 });
