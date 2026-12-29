@@ -52,6 +52,40 @@ function callerFor(user: { id: number; role: string; username: string; displayNa
 }
 
 describe("userAdmin router", () => {
+  it("preserves old grants and denies unknown roles on repeated permission initialization", async () => {
+    const owner = createUser("admin", "existing-admin");
+    const old = createUser("user", "old-account");
+    const admin = callerFor(owner);
+    await admin.userAdmin.grantPermission({ userId: old.id, permission: "quote:approve" });
+    db.update(schema.users).set({ role: "unknown-role" }).where(eq(schema.users.id, old.id)).run();
+    const before = await admin.userAdmin.grants();
+    for (let pass = 0; pass < 2; pass++) {
+      migrateUserPermissions(sqlite);
+      const users = await admin.userAdmin.list();
+      expect(users.find(row => row.id === owner.id)?.role).toBe("admin");
+      const legacy = db.select().from(schema.users).where(eq(schema.users.id, old.id)).get()!;
+      expect(legacy.role).toBe("unknown-role");
+      await expect(callerFor(legacy).aiSettings.get()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(callerFor(legacy).userAdmin.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await admin.userAdmin.grants()).toEqual(before);
+    }
+  });
+  it("keeps role changes separate from business grants and revokes old sessions exactly once", async () => {
+    const owner = createUser("admin", "role-owner");
+    const admin = callerFor(owner);
+    const member = createUser("user", "member");
+    const id = member.id;
+    await admin.userAdmin.grantPermission({ userId: id, permission: "quote:approve" });
+    await expect(admin.userAdmin.setRole({ id: owner.id, role: "maintainer" })).rejects.toThrow();
+    await expect(callerFor(member).userAdmin.setRole({ id, role: "maintainer" })).rejects.toThrow();
+    for (let n = 0; n < 2; n++) await admin.userAdmin.setRole({ id, role: "maintainer" });
+    expect((await admin.userAdmin.list()).find(row => row.id === id)?.role).toBe("maintainer");
+    expect(db.select().from(schema.users).where(eq(schema.users.id, id)).get()?.tokenVersion).toBe(1);
+    await admin.userAdmin.setRole({ id, role: "user" });
+    expect(await admin.userAdmin.grants()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ userId: id, permission: "quote:approve" }),
+    ]));
+  });
   it("routes password recovery by actual credential and never exposes its hash", async () => {
     const admin = callerFor(createUser("admin", "owner"));
     const insert = (username: string, source: string, passwordHash: string) =>

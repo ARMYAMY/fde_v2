@@ -1,3 +1,4 @@
+import type { AccountRole } from "@contracts/accountRole";
 import { TRPCError } from "@trpc/server";
 import { and, eq, sql } from "drizzle-orm";
 import { auditLogs, users } from "@db/schema";
@@ -58,6 +59,9 @@ export function transitionAccountStatus(
   const db = getDb();
   return db.transaction((tx) => {
     const target = getTargetOrThrow(tx, targetId);
+    const current = getTargetOrThrow(tx, actor.id);
+    if (current.role !== "admin" || current.status !== "approved" || current.mustChangePassword)
+      throw new TRPCError({ code: "FORBIDDEN", message: "当前账号已无权修改成员状态" });
     const nextStatus = nextAccountStatus(action, target.status);
     if (!nextStatus) {
       throw new TRPCError({
@@ -96,12 +100,17 @@ export function transitionAccountStatus(
   }, { behavior: "immediate" });
 }
 
-export function changeAccountRole(actor: AccountActor, targetId: number, role: "admin" | "user") {
+export function changeAccountRole(actor: AccountActor, targetId: number, role: AccountRole) {
   const db = getDb();
   return db.transaction((tx) => {
+    const current = getTargetOrThrow(tx, actor.id);
+    if (current.role !== "admin" || current.status !== "approved" || current.mustChangePassword)
+      throw new TRPCError({ code: "FORBIDDEN", message: "当前账号已无权分配角色" });
     const target = getTargetOrThrow(tx, targetId);
+    if (target.status !== "approved")
+      throw new TRPCError({ code: "FORBIDDEN", message: "请先启用账号再调整角色" });
     if (target.role === role) return { success: true as const, role };
-    if (actor.id === targetId && role === "user") {
+    if (actor.id === targetId && role !== "admin") {
       throw new TRPCError({ code: "FORBIDDEN", message: "不能取消自己的管理员权限" });
     }
     assertAdminContinuity(

@@ -1,6 +1,8 @@
+import { roleName } from "@contracts/accountRole";
 import { useEffect } from "react";
 import { createPath, matchPath, Navigate, Outlet, useLocation, useNavigate } from "react-router";
-import { LogOut, User } from "lucide-react";
+import { CurrentAvatar } from "@/features/auth/ProfileAvatar";
+import { LogOut } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { WorkspaceFrame } from "./WorkspaceFrame";
@@ -26,9 +28,9 @@ function WorkspaceShell() {
   const footer = <div className="space-y-2">
     {user && <div className="flex items-center gap-2">
       <button type="button" title="个人中心" onClick={() => navigate("/account")} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600"><User className="h-4 w-4" /></span>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600"><CurrentAvatar id={user.id} /></span>
         <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-zinc-700">{user.displayName || user.username}</span>
-          <span className="block text-[10px] text-zinc-400">个人中心 · {isAdmin ? "管理员" : "成员"}</span></span>
+          <span className="block text-[10px] text-zinc-400">个人中心 · {roleName(user.role)}</span></span>
       </button>
       <button title="退出登录" onClick={() => { logout(); navigate("/login"); }} className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"><LogOut className="h-4 w-4" /></button>
     </div>}

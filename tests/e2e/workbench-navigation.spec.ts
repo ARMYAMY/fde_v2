@@ -69,7 +69,12 @@ for (const width of [1440, 1024, 390, 375]) {
     await expect(page.getByRole("heading", { name: "系统设置", exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "用户管理", exact: true })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "AI 中台", exact: true })).toHaveCount(0);
-    await page.getByRole("tab", { name: "工具", exact: true }).click();
+    // #154: ordinary accounts have only personal settings. Check old bookmarks too.
+    await expect(page.getByRole("tablist", { name: "系统设置内容" }).getByRole("tab")).toHaveText(["个人设置"]);
+    for (const path of ["system-settings/tools", "icons", "system-settings/models", "staff"]) {
+      await page.goto("/#/" + path);
+      await expect(page).toHaveURL(/#\/dashboard$/);
+    }
     await expect(page.getByRole("link", { name: /人员资源库/ })).toHaveCount(0);
     await page.goto("/#/system-settings/ai?tab=settings");
     await expect(page).toHaveURL(/#\/dashboard$/);
@@ -88,4 +93,5 @@ test("administrator tools stay reachable without adding sidebar entries", async 
   await expect(page.getByRole("tab", { name: "AI 中台", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "工具", exact: true }).click();
   await expect(page.getByRole("link", { name: /人员资源库/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /图标库/ })).toBeVisible();
 });

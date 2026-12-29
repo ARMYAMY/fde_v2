@@ -1,3 +1,4 @@
+import { accountRoles } from "@contracts/accountRole";
 import { z } from "zod";
 import { createRouter, adminQuery } from "../middleware";
 import { getDb, getSqliteClient } from "../queries/connection";
@@ -135,7 +136,7 @@ export const userAdminRouter = createRouter({
 
   // ── 设置角色 ──
   setRole: adminQuery
-    .input(z.object({ id, role: z.enum(["admin", "user"]) }))
+    .input(z.object({ id, role: z.enum(accountRoles) }))
     .mutation(async ({ input, ctx }) => {
       return changeAccountRole(ctx.user, input.id, input.role);
     }),
