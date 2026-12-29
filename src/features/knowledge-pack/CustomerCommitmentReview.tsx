@@ -5,7 +5,7 @@ import type { CommitmentReviewDraft } from "@contracts/customerConfirmedCommitme
 import type { VisitSummary } from "@contracts/visitAnalysis";
 import { compareProfileCandidates } from "../../../domain/customer/compareProfileCandidates";
 import { matchesCommitmentUpdateTarget, validCommitmentDate } from "../../../domain/customer/commitmentAcceptance";
-import { adaptArchiveComparison, commitmentReviewDrafts } from "../../../domain/customer/archiveComparisonPreview";
+import { adaptArchiveComparison, commitmentReviewDrafts, hasPreviewOnlyChanges } from "../../../domain/customer/archiveComparisonPreview";
 import type { ArchiveDecisions, ArchiveEvidenceAddition } from "../../../domain/customer/archivePreview";
 import { CustomerProfileComparison } from "@/components/customer/CustomerProfileComparison";
 import CustomerArchiveReview from "@/components/customer/CustomerArchiveReview";
@@ -76,6 +76,7 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
   const round = adaptArchiveComparison({ ...result, items: [...items.values()].filter(item => item.groupKey === "commitment"
     && !processedCandidateIds.includes(item.candidateId)) }, snapshot?.archiveSnapshotVersion ?? "unavailable", {
     commitmentMode: true,
+    previewOwnerChanges: true,
     reviewKey: JSON.stringify([refValue, rows[0]?.analysisVersion, snapshot?.archiveSnapshotVersion ?? "unavailable",
       snapshot?.canWrite === true, snapshot?.canReview === true, disabled, refreshEpoch]),
     newEvidenceByCandidateId: newEvidence,
@@ -115,7 +116,8 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
     }
     return candidate;
   }) })) : [];
-  const context = snapshot?.canWrite && snapshot.canReview && !disabled
+  const previewOnly = selection.key === round.reviewKey && hasPreviewOnlyChanges(groups, selection.decisions);
+  const context = snapshot?.canWrite && snapshot.canReview && !disabled && !previewOnly
     ? { archiveSnapshotVersion: snapshot.archiveSnapshotVersion, reviewKey: round.reviewKey } : null;
   const drafts = selection.key === round.reviewKey && context
     ? commitmentReviewDrafts(groups, selection.decisions) : [];
@@ -141,6 +143,7 @@ export function CustomerCommitmentReview({ refValue, rows, readSource, summary, 
       return row.current.status === "available" && item ? <CustomerProfileComparison item={item} /> : null;
     }} />
     {snapshot?.canReview && !snapshot.canWrite && <p className="text-sm text-zinc-500">当前账号可以核对本次分析，档案变更需要客户维护权限。</p>}
+    {previewOnly && <p role="status" className="text-sm text-amber-700">当前选择包含仅供预览的承诺方变更，尚不能确认采用。请将该候选各字段暂缓或取消选择后，再采用其他项。</p>}
     <fieldset aria-label="承诺候选处置" disabled={disabled || !snapshot?.canWrite || !snapshot?.canReview || query.isFetching} className="min-w-0">
       <legend className="sr-only">承诺候选处置</legend>
       <CustomerArchiveReview reviewKey={round.reviewKey} groups={groups}

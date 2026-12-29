@@ -288,17 +288,18 @@ export async function fetchGithubUserProfile(
  */
 export function findOrCreateGithubUser(profile: GithubUserProfile): LocalAuthUser {
   const db = getSqliteClient();
-  migrateGithubOAuthSchema(db);
 
   const githubIdStr = String(profile.id);
   // Drizzle SQLite integer(..., { mode: "timestamp" }) 使用秒级时间戳 (Unix seconds)
   const now = Math.floor(Date.now() / 1000);
 
   return db.transaction(() => {
+    // Keep any legacy source normalization inside the same rollback boundary.
+    migrateGithubOAuthSchema(db);
     // 1. 先按不可变 github_id 查询
     const byGithubId = db
       .prepare(
-        "SELECT id, github_id, username, display_name, real_name, email, avatar_url, token_version, status, role FROM users WHERE github_id = ?"
+        "SELECT id, github_id, username, display_name, real_name, email, avatar_url, token_version, must_change_password, status, role FROM users WHERE github_id = ?"
       )
       .get(githubIdStr) as
       | {
@@ -310,12 +311,17 @@ export function findOrCreateGithubUser(profile: GithubUserProfile): LocalAuthUse
           email: string | null;
           avatar_url: string | null;
           token_version: number;
+          must_change_password: number;
           status: string;
           role: string;
         }
       | undefined;
 
     if (byGithubId) {
+      if (byGithubId.status === "pending")
+        throw new GithubOAuthError("account_pending", "GitHub 账号已登记，等待管理员审批后即可登录", 403);
+      if (byGithubId.status !== "approved" || byGithubId.must_change_password)
+        throw new GithubOAuthError("account_restricted", "请先通过工作台本地登录完成改密，或联系管理员", 403);
       // 二次登录：更新最新资料，不产生重复记录
       db.prepare(
         "UPDATE users SET username = ?, display_name = COALESCE(?, display_name), real_name = COALESCE(real_name, ?), email = COALESCE(?, email), avatar_url = COALESCE(?, avatar_url), source = 'github', updated_at = ? WHERE id = ?"
@@ -448,9 +454,11 @@ export async function authenticateWithGithubCode(
   // 获取该用户的 tokenVersion 用于签发与校验
   const db = getSqliteClient();
   const row = db
-    .prepare("SELECT token_version FROM users WHERE id = ?")
-    .get(user.id) as { token_version: number } | undefined;
-  const tokenVersion = row?.token_version ?? 0;
+    .prepare("SELECT token_version, must_change_password, status FROM users WHERE id = ?")
+    .get(user.id) as { token_version: number; must_change_password: number; status: string } | undefined;
+  if (!row || row.status !== "approved" || row.must_change_password)
+    throw new GithubOAuthError("account_restricted", "请先通过工作台本地登录完成改密，或联系管理员", 403);
+  const tokenVersion = row.token_version;
 
   const token = await issueAccessToken(user.id, tokenVersion);
 

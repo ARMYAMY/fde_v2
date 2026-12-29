@@ -14,6 +14,7 @@ import { PERMISSIONS } from "../services/quoteAccessPolicy";
 import { migrateUserAdminSchema } from "../services/userAdminSchema";
 import { migrateGithubOAuthSchema } from "../services/githubOAuthSchema";
 import { createMemberAccount } from "../services/memberProvisioning";
+import { passwordRoute } from "../../domain/identity/passwordRecovery";
 
 const id = z.number().int().positive();
 
@@ -74,6 +75,7 @@ export const userAdminRouter = createRouter({
         realName: users.realName,
         source: users.source,
         githubId: users.githubId,
+        passwordHash: users.passwordHash,
         role: users.role,
         status: users.status,
         createdAt: users.createdAt,
@@ -97,7 +99,10 @@ export const userAdminRouter = createRouter({
       return isNaN(d.getTime()) ? null : d;
     };
     const lastLoginByUser = new Map(lastLogins.map(item => [item.userId, toDate(item.lastLoginAt)]));
-    return rows.map(row => ({ ...row, lastLoginAt: lastLoginByUser.get(row.id) ?? null }));
+    return rows.map(({ passwordHash, ...profile }) => ({
+      ...profile, passwordRoute: passwordRoute({ ...profile, passwordHash }),
+      lastLoginAt: lastLoginByUser.get(profile.id) ?? null,
+    }));
   }),
 
   // ── 批准 ──

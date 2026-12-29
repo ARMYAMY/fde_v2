@@ -37,11 +37,19 @@
 
 M05 客户概览布局（#272）：[正式页面](../../src/pages/CustomerDetail.tsx)保留查询、权限与路由，[概览组件](../../src/features/customer/CustomerOverview.tsx)组织原型板块，[资料映射](../../src/features/customer/customerOverviewModel.ts)保留单次来源并读取当前正式 POC／痛点模块。[模块查询](../../src/hooks/useCustomerModules.ts)为概览提供专属加载、错误和重试状态，读取失败时在模块区域提示重试，摘要、联系人及独立累计插槽继续显示。累计内容继续由既有入档任务接入插槽。验证入口为[组件](../../tests/customerOverview.test.tsx)、[字段映射](../../tests/customerOverviewModel.test.ts)和[四档页面回归](../../tests/e2e/customer-prototype.spec.ts)，[日期回归](../../tests/e2e/customer-visit-order.spec.ts)保留前序排序和来源断言，运行结果以本次隔离 CI 为准。
 
+M16 项目原件下载（#402）由[公共注册表](../../api/application/mcp/projectTools.ts)按开关接入。[取件路由](../../api/routes/mcpDownload.ts)经[令牌与操作审计](../../api/application/mcp/tool.ts)调用[项目侧核销](../../api/application/project/mcp/libraryTransfer.ts)，[公共接入测试](../../tests/integration/mcpDownloadAccess.test.ts)覆盖申请、取件、撤权和传输收尾。
+
 M16 项目只读 MCP（#383）从[工具定义](../../api/application/project/projectMcpTools.ts)进入[工作台概况](../../api/application/project/readProject.ts)和[分页读取](../../db/repositories/project/projectMcp.ts)。[项目模块卡](modules/project.md#项目只读-mcp383)记录公共授权边界和字段口径，[专项测试](../../tests/integration/projectMcpTools.test.ts)覆盖 RPC 调用及跨账号隔离。
+
+M16 [项目侧统一导出](../../api/application/project/projectMcpTools.ts)还包含[任务、需求和风险](modules/project-mcp-business.md)、[计划、甘特图和进度](../tasks/397-project-mcp-plan.md)、[资料清单、详情和正文](../tasks/401-project-mcp-library.md)，共 12 项查询。[公共名单](../../api/application/mcp/projectTools.ts)决定实际开放范围。[组合测试](../../tests/integration/projectMcpBusiness.test.ts)核对跨模块查询及撤权。
 
 M12 首次上传多份转写文字（#55）：页面继续调用现有生成和保存入口；[读取与校验](../../src/features/knowledge-pack/textFiles.ts) 复用原格式解析，[清单与读取代次](../../src/features/knowledge-pack/useTextFiles.ts) 管理有序追加、移除及迟到隔离。多文件保存为一份合并正文，不分别持久化原文件；已保存拜访补录仍由 #78/#209 承接。验证入口为 [组件回归](../../tests/processRecordingMultipleFiles.test.tsx) 和 [浏览器联合生成](../../tests/e2e/multiple-transcripts.spec.ts)。
 
 ## 公共影响与维护规则
+
+M05 客户联系人姓名匿名（#409）：[主档设置](../../src/features/customer/ContactPrivacySettings.tsx)经[设置用例](../../api/application/customer/contactPrivacySettings.ts)与[配置仓储](../../db/repositories/customer/contactPrivacy.ts)保存；[纯姓名规则](../../domain/customer/contactPrivacy.ts)及[公开响应投影](../../api/application/customer/contactPrivacyProjection.ts)支持客户展示页，内部采纳与来源校验保留原值。[任务记录](../tasks/409-contact-privacy.md)记录默认开启匿名、原始资料沿用既有权限及本轮仅客户展示页的验收范围；其它入口的现存投影不代表全入口匿名承诺。
+
+#225 由[承诺核对](../../src/features/knowledge-pack/CustomerCommitmentReview.tsx)挂载[累计预览](../../src/components/customer/CustomerArchiveReview.tsx)，[纯规则](../../domain/customer/archivePreview.ts)累计覆盖、追加、精确文本去重合并及暂缓，[比对适配](../../domain/customer/archiveComparisonPreview.ts)按字段展示可靠的承诺方/日期变更。当前不能正式采用的字段明确仅预览，并阻断整轮采用准备以免漏项；客户概览布局保持不变。范围、正式来源依赖及回归见[#225记录](../tasks/225-conflict-preview.md)。
 
 #222 的拜访历史分析由客户材料区的 [历史选择组件](../../src/features/knowledge-pack/VisitAnalysisHistory.tsx) 经 [history router](../../api/routers/visitAnalysisHistory.ts) 进入 [历史读取用例](../../api/application/customer/visitAnalysisHistory.ts)，复用原文权限后读取 [快照仓储](../../db/repositories/customer/visitAnalysisHistory.ts)。[候选与引文规则](../../domain/customer/visitAnalysisHistory.ts) 保留结果内候选 ID、四类候选及原版 UTF-16 引文定位；[旧 service](../../api/services/visitAnalysisHistory.ts) 兼容分析引擎与路由。生成快照与人工修订总结分开，旧分析缺少材料来源时保留缺失状态；缺表列表为空、单条读取为 NOT_FOUND。材料及任务绑定、结果保存由 #209 接入同一事务。回归覆盖 [历史分析集成](../../tests/integration/visitAnalysisHistory.test.ts)、[组件交互](../../tests/visitAnalysisHistory.test.tsx) 和 [正式材料流程](../../tests/e2e/material-workflow.spec.ts)，当前组合结果按原 PR 的隔离 CI 记录。
 

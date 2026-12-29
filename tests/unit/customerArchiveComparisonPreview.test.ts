@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { adaptArchiveComparison, commitmentReviewDrafts } from "../../domain/customer/archiveComparisonPreview";
+import {
+  adaptArchiveComparison,
+  commitmentReviewDrafts,
+  hasPreviewOnlyChanges,
+} from "../../domain/customer/archiveComparisonPreview";
 import { archiveDecisionOptions, previewCustomerArchive, setArchiveDecision } from "../../domain/customer/archivePreview";
 import type { ArchiveDecision } from "../../domain/customer/archivePreview";
 
@@ -272,5 +276,173 @@ describe("将客户档案比对结果转换为累计预览", () => {
     expect(result.groups[0].candidates.map(candidate => archiveDecisionOptions(candidate))).toEqual([
       ["replace", "defer"], ["append", "defer"],
     ]);
+  });
+});
+
+describe("承诺方与日期的独立字段预览", () => {
+  const verifiedOldValue = { ...oldValue, targetId: 41 };
+  const ownerChange = compareItem("owner-date", {
+    reason: "different_owners",
+    oldValues: [verifiedOldValue],
+    newValue: { ...commitment, owner: "us", dueDate: "2026-12-22" },
+  });
+  const ownerId = JSON.stringify(["owner-date", 2, "owner"]);
+  const dueDateId = JSON.stringify(["owner-date", 2, "dueDate"]);
+  const ownerPreviewOptions = { commitmentMode: true, previewOwnerChanges: true };
+
+  it("组覆盖后可单项暂缓或取消，两个字段独立重算且原始档案不变", () => {
+    const input = comparison([ownerChange]);
+    const original = structuredClone(input);
+    const { groups } = adaptArchiveComparison(input, "archive-3", ownerPreviewOptions);
+    const { candidates } = groups[0];
+    expect(candidates).toHaveLength(2);
+    expect(candidates).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: ownerId, fieldKey: `${targetKey}:owner`, kind: "single",
+        before: "客户方", incoming: "我方", previewOnly: true,
+      }),
+      expect.objectContaining({
+        id: dueDateId, fieldKey: `${targetKey}:dueDate`, kind: "single",
+        before: "2026-12-15", incoming: "2026-12-22", previewOnly: true,
+      }),
+    ]));
+    const owner = candidates.find(candidate => candidate.id === ownerId)!;
+    const date = candidates.find(candidate => candidate.id === dueDateId)!;
+    const covered = setArchiveDecision(new Map(), candidates, "replace");
+    expect(previewCustomerArchive(groups, covered).changes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fieldKey: `${targetKey}:owner`, before: "客户方", after: "我方", previewOnly: true }),
+      expect.objectContaining({ fieldKey: `${targetKey}:dueDate`, before: "2026-12-15", after: "2026-12-22", previewOnly: true }),
+    ]));
+
+    const dateDeferred = setArchiveDecision(covered, [date], "defer");
+    expect(previewCustomerArchive(groups, dateDeferred)).toMatchObject({
+      changes: [{ fieldKey: `${targetKey}:owner`, before: "客户方", after: "我方" }],
+      deferred: [{ id: dueDateId }],
+    });
+    const ownerCancelled = setArchiveDecision(covered, [owner], undefined);
+    expect(ownerCancelled.has(ownerId)).toBe(false);
+    expect(previewCustomerArchive(groups, ownerCancelled)).toMatchObject({
+      changes: [{ fieldKey: `${targetKey}:dueDate`, before: "2026-12-15", after: "2026-12-22" }],
+      deferred: [],
+    });
+    const allCancelled = setArchiveDecision(ownerCancelled, [date], undefined);
+    expect(previewCustomerArchive(groups, allCancelled)).toEqual({ changes: [], deferred: [] });
+    expect(input).toEqual(original);
+  });
+
+  it("默认调用和显式关闭预览开关继续使用旧身份及旧操作", () => {
+    const input = comparison([ownerChange]);
+    const previous = adaptArchiveComparison(input, "archive-3", { commitmentMode: true });
+    const explicitlyDisabled = adaptArchiveComparison(input, "archive-3", {
+      commitmentMode: true, previewOwnerChanges: false,
+    });
+    expect(explicitlyDisabled).toEqual(previous);
+    expect(previous.groups[0].candidates).toMatchObject([
+      { id: decisionId("owner-date"), kind: "unresolved" },
+    ]);
+    const legacy = adaptArchiveComparison(comparison([{
+      ...ownerChange, newValue: { ...commitment, owner: "us", dueDate: null },
+    }]), "archive-3");
+    expect(legacy.groups[0].candidates).toMatchObject([
+      { id: decisionId("owner-date"), fieldKey: `${targetKey}:owner`, kind: "single" },
+    ]);
+    expect(Object.hasOwn(legacy.groups[0].candidates[0], "previewOnly")).toBe(false);
+  });
+
+  it.each([null, "2026-12-15"])("候选日期为 %s 时只预览承诺方，保留旧日期", dueDate => {
+    const input = comparison([{
+      ...ownerChange, newValue: { ...commitment, owner: "us", dueDate },
+    }]);
+    const { groups } = adaptArchiveComparison(input, "archive-3", ownerPreviewOptions);
+    expect(groups[0].candidates).toMatchObject([{ id: ownerId, fieldKey: `${targetKey}:owner` }]);
+    const selected = setArchiveDecision(new Map(), groups[0].candidates, "replace");
+    expect(previewCustomerArchive(groups, selected).changes).toMatchObject([
+      { fieldKey: `${targetKey}:owner`, before: "客户方", after: "我方", previewOnly: true },
+    ]);
+    expect(input.items[0].oldValues[0].value.dueDate).toBe("2026-12-15");
+  });
+
+  it("旧日期缺失保留 null，合法的零行版本仍可按字段预览", () => {
+    const { groups } = adaptArchiveComparison(comparison([{
+      ...ownerChange,
+      oldValues: [{ ...verifiedOldValue, version: 0, value: { ...commitment, dueDate: null } }],
+    }]), "archive-3", ownerPreviewOptions);
+    const date = groups[0].candidates.find(candidate => candidate.id === dueDateId)!;
+    expect(date).toMatchObject({ kind: "single", before: null, incoming: "2026-12-22", previewOnly: true });
+    const selected = setArchiveDecision(new Map(), [date], "replace");
+    expect(previewCustomerArchive(groups, selected).changes).toMatchObject([
+      { fieldKey: `${targetKey}:dueDate`, before: null, after: "2026-12-22", previewOnly: true },
+    ]);
+  });
+
+  it("两个字段全部暂缓时按原候选身份去重为一条决定", () => {
+    const { groups } = adaptArchiveComparison(comparison([ownerChange]), "archive-3", ownerPreviewOptions);
+    const decisions = setArchiveDecision(new Map(), groups[0].candidates, "defer");
+    expect(hasPreviewOnlyChanges(groups, decisions)).toBe(false);
+    expect(previewCustomerArchive(groups, decisions)).toEqual({ changes: [], deferred: groups[0].candidates });
+    expect(commitmentReviewDrafts(groups, decisions)).toEqual([
+      { candidateId: "owner-date", candidateVersion: 2, operation: "defer" },
+    ]);
+  });
+
+  it("纯预览选择阻断整批采用，其他合法决定不会被静默部分提交", () => {
+    const addition = compareItem("addition", {
+      status: "supplement", reason: "no_old_value", targetKey: null, oldValues: [],
+    });
+    const { groups } = adaptArchiveComparison(comparison([ownerChange, addition]), "archive-3", ownerPreviewOptions);
+    const { candidates } = groups[0];
+    const owner = candidates.find(candidate => candidate.id === ownerId)!;
+    const date = candidates.find(candidate => candidate.id === dueDateId)!;
+    const created = setArchiveDecision(new Map(), candidates, "append");
+    const expectedCreate = { candidateId: "addition", candidateVersion: 2, operation: "create" };
+    expect(commitmentReviewDrafts(groups, created)).toEqual([expectedCreate]);
+
+    for (const field of [owner, date]) {
+      const selected = setArchiveDecision(created, [field], "replace");
+      expect(hasPreviewOnlyChanges(groups, selected)).toBe(true);
+      expect(commitmentReviewDrafts(groups, selected)).toEqual([]);
+    }
+    const deferred = setArchiveDecision(created, [owner, date], "defer");
+    expect(hasPreviewOnlyChanges(groups, deferred)).toBe(false);
+    expect(commitmentReviewDrafts(groups, deferred)).toEqual([
+      { candidateId: "owner-date", candidateVersion: 2, operation: "defer" }, expectedCreate,
+    ]);
+    const invalidSelection = new Map<string, ArchiveDecision>([
+      [ownerId, "merge"], [decisionId("addition"), "append"],
+    ]);
+    expect(hasPreviewOnlyChanges(groups, invalidSelection)).toBe(false);
+    expect(commitmentReviewDrafts(groups, invalidSelection)).toEqual([expectedCreate]);
+  });
+
+  const unreliable: { name: string; changes: Partial<ComparisonItem> }[] = [
+    { name: "未确认冲突状态", changes: { status: "needs_review" } },
+    { name: "冲突原因不是承诺方", changes: { reason: "different_due_dates" } },
+    { name: "非承诺分组", changes: { groupKey: "need" } },
+    { name: "缺少关联目标", changes: { targetKey: null } },
+    { name: "目标键不一致", changes: { targetKey: "action_item:42" } },
+    { name: "没有旧值", changes: { oldValues: [] } },
+    { name: "多个旧目标", changes: { oldValues: [verifiedOldValue, { ...verifiedOldValue, targetKey: "action_item:42", targetId: 42 }] } },
+    { name: "缺少数字目标", changes: { oldValues: [oldValue] } },
+    { name: "目标为零", changes: { oldValues: [{ ...verifiedOldValue, targetId: 0 }] } },
+    { name: "目标不是整数", changes: { oldValues: [{ ...verifiedOldValue, targetId: 41.5 }] } },
+    { name: "行版本为负", changes: { oldValues: [{ ...verifiedOldValue, version: -1 }] } },
+    { name: "行版本不是整数", changes: { oldValues: [{ ...verifiedOldValue, version: 1.5 }] } },
+    { name: "旧承诺方未核实", changes: { oldValues: [{ ...verifiedOldValue, value: { ...commitment, owner: "legacy-team" } }] } },
+    { name: "新承诺方未核实", changes: { newValue: { ...commitment, owner: "legacy-team" } } },
+    { name: "承诺方实际未改变", changes: { newValue: commitment } },
+    { name: "新日期不是日历日期", changes: { newValue: { ...commitment, owner: "us", dueDate: "2026-02-30" } } },
+    { name: "新日期含外围空白", changes: { newValue: { ...commitment, owner: "us", dueDate: " 2026-12-22 " } } },
+    { name: "旧日期不是日历日期", changes: { oldValues: [{ ...verifiedOldValue, value: { ...commitment, dueDate: "2026-02-30" } }] } },
+    { name: "旧日期含外围空白", changes: { oldValues: [{ ...verifiedOldValue, value: { ...commitment, dueDate: " 2026-12-15 " } }] } },
+  ];
+
+  it.each(unreliable)("$name 时继续只允许暂缓", ({ changes }) => {
+    const { groups } = adaptArchiveComparison(comparison([{ ...ownerChange, ...changes }]), "archive-3", ownerPreviewOptions);
+    const { candidates } = groups[0];
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({ kind: "unresolved" });
+    expect(Object.hasOwn(candidates[0], "previewOnly")).toBe(false);
+    expect(archiveDecisionOptions(candidates[0])).toEqual(["defer"]);
+    expect(setArchiveDecision(new Map(), candidates, "replace").size).toBe(0);
   });
 });
