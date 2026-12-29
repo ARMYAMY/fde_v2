@@ -32,7 +32,7 @@ export const knowledgePackRouter = (snapshotRegistered:boolean,provider?:DraftPr
   getReview: protectedQuery.input(z.union([z.object({reviewId:z.string().uuid()}).strict(),
     z.object({source:visitMaterialResultInput.strict()}).strict()]))
     .query(({ctx,input}) => getReview(ctx.user,input)),
-  getReceipt: protectedQuery.input(z.object({requestId:z.string().uuid()}).strict())
+  getReceipt: protectedQuery.input(adoptionInput.pick({requestId:true}).strict())
     .query(({ctx,input}) => getReceipt(ctx.user,input.requestId)),
   adopt: protectedQuery.input(z.union([reviewRound,adoptionInput])).mutation(({ ctx, input }) => {
     if ("reviewId" in input) return {...commitRound(ctx.user,input),slug:null,analysisTaskId:null};

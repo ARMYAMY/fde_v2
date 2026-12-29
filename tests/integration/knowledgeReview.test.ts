@@ -70,11 +70,11 @@ function actor(username: string) {
   const caller = appRouter.createCaller({ user: { id: user.id, username, role: user.role, displayName: null }, req: new Request("http://fixture.invalid"), resHeaders: new Headers() });
   return { user, caller };
 }
-async function fixture() {
+async function fixture(content = original) {
   const owner = actor("resume-owner");
   const viewer = actor("resume-viewer");
   const outsider = actor("resume-outsider");
-  const saved = await owner.caller.customer.saveVisitMaterials({ submissionId: requestId, newCustomerName: "虚构版本客户", content: original });
+  const saved = await owner.caller.customer.saveVisitMaterials({ submissionId: requestId, newCustomerName: "虚构版本客户", content });
   const visit = { customerGroupId: saved.customerGroupId, visitId: saved.visitId };
   const firstBatch = db.select().from(materialTables.visitMaterialBatches).where(eq(materialTables.visitMaterialBatches.visitId, saved.visitId)).get()!;
   db.insert(schema.groupRoleAssignments).values({ customerGroupId: saved.customerGroupId, userId: viewer.user.id, role: "observer", updatedBy: owner.user.id }).run();
@@ -83,9 +83,9 @@ async function fixture() {
 function modelResult(text = "客户同意提供验收清单。") {
   return VisitSummarySchema.parse({ customerSnapshot: text, newNeeds: [{content:"验收清单",evidence:{quote:text}}], attitudeChanges: [], riskSignals: [], stageSuggestion: "核对", commitments: { byUs: [], byCustomer: [{ content: text, evidence: { quote: text }, dueDate: null, suggestedRole: "sales", suggestedPriority: "normal", suggestionReason: "合成验证", existingItemId: null }] } });
 }
-function model() {
+function model(text?:string) {
   vi.spyOn(resources, "withAiActor").mockImplementation((_actorId, work) => work());
-  return vi.spyOn(llm, "chatJson").mockResolvedValue(modelResult() as never);
+  return vi.spyOn(llm, "chatJson").mockResolvedValue(modelResult(text) as never);
 }
 async function execute(taskId: number) {
   const claim = await claimAnalysisTask(taskId);
@@ -93,9 +93,9 @@ async function execute(taskId: number) {
   await runVisitAnalysis(taskId, { version: claim!.version });
 }
 
-async function completed() {
-  const f = await fixture();
-  const chat = model();
+async function completed(text?:string) {
+  const f = await fixture(text);
+  const chat = model(text);
   const task = await f.owner.caller.visitAnalysis.organizeMaterialBatch({ ...f.first, requestId });
   await execute(task.taskId);
   const material = await f.owner.caller.visitAnalysis.getMaterialBatch(f.first);
@@ -104,9 +104,22 @@ async function completed() {
   return { ...f, ref, result, chat };
 }
 
-it("persists a new visit receipt, checks ownership on resume and rolls back failed receipts",async()=>{
+it("masks names in fixed candidates and evidence on first read and resume",async()=>{
+  const {owner,ref}=await completed("林晓舟同意提供验收清单。");
+  db.insert(schema.stakeholders).values({customerId:ref.visitId,role:"联系人",speaker:"林晓舟"}).run();
+  const api=owner.caller.knowledgePack;
+  const first=await api.prepareReview(ref);
+  for (const view of [first,await api.getReview({reviewId:first.reviewId}),await api.getReview({source:ref})]) {
+    expect(JSON.stringify(view)).not.toContain("林晓舟");
+    expect(view?.candidates).toContainEqual(expect.objectContaining({
+      content:expect.stringContaining("林**"),evidence:expect.objectContaining({quote:expect.stringContaining("林**")}),
+    }));
+  }
+});
+
+it.each([randomUUID(),"request-374-A"])("persists a new visit receipt %s, checks ownership on resume and rolls back failed receipts",async(id)=>{
   const owner=actor("owner"), other=actor("other");
-  const input={requestId:randomUUID(),visit:{slug:"ignored",name:"合成回执",industry:"制造业",
+  const input={requestId:id,visit:{slug:"ignored",name:"合成回执",industry:"制造业",
     data:{customer_summary:"核对后"},transcriptText:original}};
   const api=owner.caller.knowledgePack;
   sqlite.exec("CREATE TRIGGER stop_new_receipt BEFORE INSERT ON knowledge_adoption_receipts BEGIN SELECT RAISE(ABORT,'late failure'); END;");

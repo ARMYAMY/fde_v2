@@ -31,6 +31,7 @@ it.each(["matched","missing","wrong visit"])("checks a lost receipt after a para
   api.receipt.mockImplementationOnce(async({requestId})=>mode==="missing" ? null :
     {requestId,reviewId:"K7",reviewVersion:2,customerGroupId:1,visitId:mode==="matched"?2:9});
   try {
+    if (mode==="matched") vi.stubGlobal("crypto",{getRandomValues:crypto.getRandomValues.bind(crypto)});
     root.render(<FixedReview actorId={1} source={source}/>);
     await vi.waitFor(()=>expect(host.querySelector("select")).toBeTruthy());
     expect(api.prepare).not.toHaveBeenCalled();
@@ -43,6 +44,7 @@ it.each(["matched","missing","wrong visit"])("checks a lost receipt after a para
     await vi.waitFor(()=>expect(save().textContent).toContain("查回执"));
     expect(api.submit).toHaveBeenCalledOnce();
     const sent = api.submit.mock.calls[0][0];
+    expect(sent.requestId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
     expect(sent.decisions).toEqual([{candidateKey:"B",decision:"defer"}]);
     api.version=2;
     root.render(<FixedReview actorId={1} source={source}/>);
@@ -56,6 +58,7 @@ it.each(["matched","missing","wrong visit"])("checks a lost receipt after a para
     expect(api.receipt).toHaveBeenCalledWith({requestId:sent.requestId});
     expect(api.submit).toHaveBeenCalledOnce();
   } finally {
+    vi.unstubAllGlobals();
     root.unmount();
   }
 });

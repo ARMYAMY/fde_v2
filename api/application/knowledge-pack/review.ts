@@ -18,6 +18,7 @@ import { materialReviewToken } from "../../core/customer/materialIdentity";
 import { fingerprint } from "../../core/knowledge-pack/request";
 import { authorizeSubmission } from "@db/repositories/knowledge-pack/adoption";
 import { adoptionContext, writeCustomerSelection } from "./customerAdoption";
+import { projectVisitContacts } from "../customer/contactPrivacyProjection";
 
 function deny():never {
   throw new TRPCError({code:"FORBIDDEN",message:"无权访问该核对或来源"});
@@ -94,9 +95,10 @@ export function prepareReview(actor:CustomerActor,source:VisitMaterialResultRefe
 function withOptions(tx:AppTransaction, actor:CustomerActor, review:FrozenReview, current:ReturnType<typeof fixed>) {
   const view=present(review,current);
   const context=view.stale ? null : adoptionContext(tx,actor,review);
-  return {...view,archiveToken:context?.token,candidates:view.candidates.map(row=>({
+  // Mask only the response. Frozen bindings and adoption must use the original values.
+  return projectVisitContacts(review.visitId, {...view,archiveToken:context?.token,candidates:view.candidates.map(row=>({
     ...row,adoption:context?.available.get(row.candidateKey)?.kind,
-  }))};
+  }))});
 }
 
 export function getReview(actor:CustomerActor,key:{reviewId:string}|{source:VisitMaterialResultReference}) {

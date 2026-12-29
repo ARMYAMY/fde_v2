@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { VisitMaterialResultReference } from "@contracts/visitMaterialOrganization";
 import { trpc } from "@/providers/trpc";
+import { createBusinessId } from "@/lib/businessId";
 
 type Props = { actorId:number; source:VisitMaterialResultReference };
 type Choice = "defer"|"reject"|"adopt";
@@ -35,7 +36,7 @@ function ReviewSession({source}:Props) {
       if (!review && !pending) await client.knowledgePack.prepareReview.mutate(source);
       else {
         const input = pending ?? {reviewId:review!.reviewId,expectedReviewVersion:review!.version,expectedArchive:archive,
-          requestId:crypto.randomUUID(),decisions:Object.entries(choices).map(([candidateKey,decision])=>
+          requestId:createBusinessId(),decisions:Object.entries(choices).map(([candidateKey,decision])=>
             ({candidateKey,decision}))};
         const prior = pending ? await client.knowledgePack.getReceipt.query({requestId:input.requestId}) : null;
         if (prior && (prior.requestId !== input.requestId || prior.reviewId !== input.reviewId ||
