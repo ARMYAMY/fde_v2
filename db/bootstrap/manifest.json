@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "baselineId": "fde-core-20261222-knowledge-project-attachments-v1",
+  "baselineId": "fde-core-20261223-customer-knowledge-revisions-v1",
   "initialSource": "1db79ccfcf65e487e0d6346c5a5617ac3e042b21",
   "schemaSha256": "6ca0ad5ec88177b0862b4d52eeade4168db3cde28334b68e9bfceb02d1d12270",
   "steps": [
@@ -129,6 +129,12 @@
       "kind": "schema",
       "file": "knowledge-project-attachments.sql",
       "sha256": "f05b29dc67662e276d06baea2eb93428ce1e82b28722e82ab5df75555231bbe8"
+    },
+    {
+      "id": "20261223-customer-knowledge-revisions-v1",
+      "kind": "schema",
+      "file": "customer-knowledge-revisions.sql",
+      "sha256": "1a2a91c8f4506c20527c8abe76d0e6609b0594d5504de8745e34c8cf3650fd6e"
     }
   ],
   "upgradeOrigins": [
@@ -181,6 +187,11 @@
       "baselineId": "fde-core-20261215-access-requests-v1",
       "manifestSha256": "08fe821c17a63b34eb3fdae656541ed72de92e2f67a5c73f6cbcf3c595c5afed",
       "stepCount": 20
+    },
+    {
+      "baselineId": "fde-core-20261222-knowledge-project-attachments-v1",
+      "manifestSha256": "aaac8f203cafaa454ddf057e50fd3e4280c14bb0a5fab1b0403dfd881e60339f",
+      "stepCount": 21
     }
   ]
 }

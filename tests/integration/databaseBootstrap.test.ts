@@ -108,7 +108,7 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   const expected = bundle();
   const state = read(filename, db => ({
     users: db.prepare("SELECT username,role,status,source,must_change_password,password_hash FROM users").all(),
-    counts: ["customers", "customer_groups", "projects", "access_requests", "knowledge_project_reservations", "knowledge_project_sources"]
+    counts: ["customers", "customer_groups", "projects", "access_requests", "knowledge_project_reservations", "knowledge_project_sources", "customer_knowledge_revisions"]
       .map(table => db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()),
     stages: db.prepare("SELECT name FROM stages WHERE stage_type='project' ORDER BY \"order\"").pluck().all(),
     history: db.prepare("SELECT id,sha256 FROM fde_bootstrap_steps ORDER BY sequence").all(),
@@ -117,7 +117,7 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
   }));
   expect(state.users).toEqual([expect.objectContaining({ username: adminUsername, role: "admin", status: "approved",
     source: "local", must_change_password: 1, password_hash: expect.not.stringContaining(password) })]);
-  expect(state.counts).toEqual([0, 0, 0, 0, 0, 0]);
+  expect(state.counts).toEqual([0, 0, 0, 0, 0, 0, 0]);
   expect(state.stages).toEqual(["产品定位", "需求分析", "原型设计", "程序开发", "软件测试", "部署上线", "持续迭代"]);
   expect(state.history).toEqual(expected.steps.map(({ id, sha256 }) => ({ id, sha256 })));
   expect(state.integrity).toBe("ok");
@@ -128,7 +128,7 @@ it("creates a real empty database, all reviewed schema objects, controlled admin
     "library_repositories", "library_repository_receipts", "quote_approval_policy", "quote_approval_assignments", "quote_write_requests", "quote_revision_approvals",
     "quote_contracts", "quote_contract_signed_snapshots", "quote_contract_finalized_snapshots", "quote_contract_ai_reviews",
     "openjiuwen_agent_calls", "quote_agent_tokens", "quote_agent_simulation_limits", "access_requests",
-    "knowledge_project_reservations", "knowledge_project_sources",
+    "knowledge_project_reservations", "knowledge_project_sources", "customer_knowledge_revisions",
     "ai_model_endpoints", "openjiuwen_configs", "openjiuwen_memory_jobs",
     "openjiuwen_kb_docs", "openjiuwen_kb_chunks", "openjiuwen_kb_sync_jobs", "openjiuwen_kb_sync_state"].sort());
   expect(verifyDatabase(filename, expected).status).toBe("verified");
@@ -279,7 +279,7 @@ function copiedBundle() {
   copyBundleTo(directory);
   return directory;
 }
-it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql", "quote-contract-runtime.sql", "risk-collaborators.sql", "project-risk-images.sql", "customer-visit-materials.sql", "risk-deletion.sql", "library-repositories.sql", "library-upload-stage.sql", "customer-material-organization.sql", "runtime-auxiliary.sql", "access-requests.sql", "knowledge-project-attachments.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
+it.each(["foundation.sql", "quote-estimate-jobs.sql", "project-architecture-images.sql", "project-tech-stack.sql", "requirement-stage.sql", "requirement-task-deletion.sql", "ai-runtime.sql", "customer-master-profiles.sql", "task-collaborators.sql", "quote-contract-runtime.sql", "risk-collaborators.sql", "project-risk-images.sql", "customer-visit-materials.sql", "risk-deletion.sql", "library-repositories.sql", "library-upload-stage.sql", "customer-material-organization.sql", "runtime-auxiliary.sql", "access-requests.sql", "knowledge-project-attachments.sql", "customer-knowledge-revisions.sql"])("verifies the shipped checksum of %s before reserving a database", name => {
   const directory = copiedBundle(); fs.appendFileSync(path.join(directory, name), "\n-- tampered");
   expect(() => readBootstrapBundle(directory)).toThrow("BOOTSTRAP_SQL_CHECKSUM_MISMATCH");
 });
@@ -338,7 +338,7 @@ it.each([
 });
 it("initializes a fresh AI-ready database with customer profiles, deletion markers, quote jobs, architecture images and tech stacks", () => {
   const filename = fixture();
-  expect(initialize(filename).baselineId).toBe("fde-core-20261222-knowledge-project-attachments-v1");
+  expect(initialize(filename).baselineId).toBe("fde-core-20261223-customer-knowledge-revisions-v1");
   migrateRequirementStage(filename);
   expect(verifyDatabase(filename, bundle()).status).toBe("verified");
   expect(read(filename, db => db.pragma("table_info(requirements)"))).toContainEqual(
