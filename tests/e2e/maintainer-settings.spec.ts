@@ -34,9 +34,12 @@ test("account recovery and explicit maintainer assignment preserve settings boun
     await member.getByRole("button", { name: "保存新密码" }).click();
     await expect(member).toHaveURL(/#\/login$/);
     await loginProjectUser(member, username);
+    const self = projectApi(member);
+    await expect(self.aiSettings.get.query()).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
     await member.goto("/#/system-settings/models");
     await expect(member).toHaveURL(/#\/dashboard$/);
     await admin.userAdmin.setRole.mutate({ id, role: "maintainer" });
+    await expect(self.auth.me.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
     await member.goto("/#/login");
     await loginProjectUser(member, username);
     await member.goto("/#/system-settings/models");
@@ -45,9 +48,22 @@ test("account recovery and explicit maintainer assignment preserve settings boun
     await expect(member.getByRole("heading", { name: "模型接口与兜底" })).toBeVisible();
     await expect(member.getByRole("tablist", { name: "系统设置内容" }).getByRole("tab"))
       .toHaveText(["个人设置", "公共服务"]);
+    expect((await self.auth.me.query()).user.role).toBe("maintainer");
+    await self.aiSettings.get.query();
     for (const route of ["ai", "users", "tools", "icons"]) {
       await member.goto("/#/system-settings/" + route);
       await expect(member).toHaveURL(/#\/dashboard$/);
     }
+    await admin.userAdmin.setRole.mutate({ id, role: "user" });
+    await expect(self.aiSettings.get.query()).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    await member.goto("/#/login");
+    await loginProjectUser(member, username);
+    expect((await self.auth.me.query()).user.role).toBe("user");
+    await expect(self.aiSettings.get.query()).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    await member.goto("/#/system-settings/models");
+    await expect(member).toHaveURL(/#\/dashboard$/);
+    await member.goto("/#/system-settings/personal");
+    await expect(member.getByRole("tablist", { name: "系统设置内容" }).getByRole("tab"))
+      .toHaveText(["个人设置"]);
   } finally { await context.close(); }
 });
