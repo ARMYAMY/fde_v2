@@ -52,7 +52,9 @@ function fixed(tx:AppTransaction,actor:CustomerActor,source:VisitMaterialResultR
 }
 function authorized(tx:AppTransaction,actor:CustomerActor,id:string) {
   const row = reviewBy(tx,{id});
-  if (!row || row.actorId !== actor.id) deny();
+  // A fixed source has one shared review. Recheck the current reviewer's
+  // permissions on every access; receipts remain scoped to their submitter.
+  if (!row) deny();
   return {review:row.review,current:fixed(tx,actor,row.review.source)};
 }
 function present(review:FrozenReview,current:ReturnType<typeof fixed>) {
@@ -73,7 +75,6 @@ export function prepareReview(actor:CustomerActor,source:VisitMaterialResultRefe
     const sourceKey = fingerprint(source);
     const existing = reviewBy(tx,{sourceKey});
     if (existing) {
-      if (existing.actorId !== actor.id) deny();
       return withOptions(tx,actor,existing.review,current);
     }
     const identities:Record<string,string> = {};

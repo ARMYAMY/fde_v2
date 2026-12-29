@@ -184,6 +184,32 @@ it("uses one transaction for selected fixed needs and commitments, including a l
   expect((await api.getReview({source:ref}))?.stale).toBe(false);
 });
 
+it("lets a currently authorized admin resume a disabled creator's review without sharing receipts",async()=>{
+  const {owner,viewer,ref}=await completed();
+  const first=await owner.caller.knowledgePack.prepareReview(ref);
+  const {reviewId}=first;
+  const requestId=randomUUID();
+  await owner.caller.knowledgePack.adopt({requestId,reviewId,expectedReviewVersion:1,
+    decisions:[{candidateKey:first.candidates[0].candidateKey,decision:"reject"}]});
+  db.update(schema.users).set({status:"disabled"}).where(eq(schema.users.id,owner.user.id)).run();
+  await expect(owner.caller.knowledgePack.getReview({reviewId})).rejects.toThrow();
+  await expect(viewer.caller.knowledgePack.prepareReview(ref)).rejects.toMatchObject({code:"FORBIDDEN"});
+  const user=db.insert(schema.users).values({username:"resume-admin",status:"approved",
+    role:"admin",passwordHash:"synthetic-not-used"}).returning().get();
+  const admin=appRouter.createCaller({user,req:new Request("http://fixture.invalid"),resHeaders:new Headers()}).knowledgePack;
+  const resumed=await admin.prepareReview(ref);
+  expect(resumed).toMatchObject({reviewId,version:2});
+  expect(resumed.candidates[0].status).toBe("reject");
+  expect(await admin.getReceipt({requestId})).toBeNull();
+  const round={reviewId,requestId,expectedReviewVersion:2,
+    decisions:[{candidateKey:first.candidates[1].candidateKey,decision:"defer" as const}]};
+  await expect(admin.adopt({...round,expectedReviewVersion:1})).rejects.toThrow();
+  await admin.adopt(round);
+  expect(await admin.adopt(round)).toMatchObject({replay:true,reviewVersion:3});
+  expect((await admin.getReview({reviewId}))?.candidates[1].status).toBe("defer");
+  expect(db.select().from(reviews).all()).toHaveLength(1);
+});
+
 it("recovers the same review and receipt across sessions without another model call",async()=>{
   const {owner,viewer,ref,chat} = await completed();
   const api = owner.caller.knowledgePack;
