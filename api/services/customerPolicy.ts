@@ -48,8 +48,8 @@ export function requireAssignedOwner(tx: CustomerWriteTransaction, actor: Custom
   const target = writeTarget(groupId, name, tx);
   if (groupId != null && !target) throw new TRPCError({ code: "NOT_FOUND", message: "客户不存在" });
   // A grant-only reader of an unassigned master must not become its latest editor by registering a visit.
-  if (target && target.ownerId == null && approvedCustomers(actor.id, target.id).has(target.id)
-    && !canWriteCustomerGroupIn(actor, target.id, getDb())) {
+  if (target && target.ownerId == null && approvedCustomers(actor.id, target.id, tx).has(target.id)
+    && !canWriteCustomerGroupIn(actor, target.id, tx)) {
     throw new TRPCError({ code: "FORBIDDEN", message: "当前客户仅有查看权限" });
   }
   if (target?.ownerId != null && !canMaintainMaster(actor, target.ownerId, false)) {

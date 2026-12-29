@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as schema from "@db/schema";
+import { accessRequestSchema } from "@db/access-request-schema";
 import { migrateQuoteMemory } from "@db/quote-memory-schema";
 import { migrateQuoteRetro } from "@db/quote-retro-schema";
 import { migrateQuoteAgent } from "@db/quote-agent-schema";
@@ -82,6 +83,55 @@ describe("Agent access control", () => {
   it("rejects missing or unknown tokens", async () => {
     expect((await app.request("/api/mcp/baselines")).status).toBe(401);
     expect((await mcp("fde_pat_unknown", "/baselines")).status).toBe(401);
+  });
+
+  it("keeps an approved project's quote memory read-only through PAT, RPC and REST", async () => {
+    sqlite.exec(accessRequestSchema);
+    const owner = await authorized("approval-owner");
+    const reader = await authorized("approval-reader");
+    const group = db.insert(schema.customerGroups).values({ name: "审批测试", normalizedName: "审批测试" }).returning().get();
+    const project = db.insert(schema.projects).values({
+      customerGroupId: group.id, name: "受限项目", code: "P109", ownerUserId: owner.user.id, accessLevel: "restricted",
+    }).returning().get();
+    const draft = await mcp(owner.token, "/quotes/draft", { method: "POST", body: JSON.stringify({
+      meta: { title: "权限回归", customerName: group.name }, items: [customItem],
+    }) });
+    expect(draft.status).toBe(200);
+    const { quote_id } = await draft.json() as { quote_id: number };
+    sqlite.prepare("UPDATE quotes SET project_id=? WHERE id=?").run(project.id, quote_id);
+    const note = { quote_id, kind: "feedback", content: "合成反馈" };
+    expect((await rpcCall(owner.token, "add_quote_memory", note)).isError).toBe(false);
+    const read = async () => {
+      const result = await rpcCall(reader.token, "search_quote_memory", { quote_id });
+      expect(result.isError).toBe(false);
+      return JSON.parse(result.content[0]!.text).items;
+    };
+    expect(await read()).toEqual([]);
+    const request = await reader.api.accessRequest.submit({
+      objectType: "project", objectId: project.id, code: project.code, reason: "核对报价",
+    });
+    if (request.status !== "pending") throw new Error("expected a pending application");
+    await owner.api.accessRequest.decide({ requestId: request.requestId, decision: "approved" });
+    expect(await read()).toMatchObject([{ quote_id, content: note.content }]);
+    const feedback = { ...note, kind: "outcome", content: "不得保存" };
+    const stored = () => sqlite.prepare("SELECT * FROM quote_memory_notes WHERE quote_id=? ORDER BY id").all(quote_id);
+    const before = stored();
+    expect(before).toHaveLength(1);
+    expect((await rpcCall(reader.token, "add_quote_memory", feedback)).isError).toBe(true);
+    expect((await mcp(reader.token, "/memory", { method: "POST", body: JSON.stringify(feedback) })).status).toBe(403);
+    await expect(reader.api.quoteMemory.add({ quoteId: quote_id, kind: "outcome", content: feedback.content }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(stored()).toEqual(before);
+
+    // An independent business permission may still contribute. Removing it must take effect on the same PAT.
+    sqlite.prepare("INSERT INTO user_permissions (user_id, permission, granted_by) VALUES (?, 'quote:approve', ?)")
+      .run(reader.user.id, owner.user.id);
+    expect((await rpcCall(reader.token, "add_quote_memory", { ...feedback, content: "独立授权" })).isError).toBe(false);
+    const allowed = stored();
+    expect(allowed).toHaveLength(2);
+    sqlite.prepare("DELETE FROM user_permissions WHERE user_id=? AND permission='quote:approve'").run(reader.user.id);
+    expect((await rpcCall(reader.token, "add_quote_memory", feedback)).isError).toBe(true);
+    expect(stored()).toEqual(allowed);
   });
 
   it("rejects revoked tokens", async () => {
