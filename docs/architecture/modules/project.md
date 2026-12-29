@@ -67,7 +67,13 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 ## 项目只读 MCP（#383）
 
-[公共层](../../mcp-access.md)负责令牌、认证、授权范围、工具注册和审计。公共维护人从[项目应用层](../../../api/application/project/projectMcpTools.ts)接入 `projectMcpTools`。三项查询都需要 `project:read` 和项目空间开关，任务还需要项目计划开关。工具只接受公共层传入的用户身份。[参数契约](../../../contracts/projectMcp.ts)同时生成发现用的 JSON Schema 和运行时严格校验，不能传入操作者或额外字段。
+[项目应用层](../../../api/application/project/projectMcpTools.ts)统一导出 `projectMcpTools: readonly McpTool[]`。下表首批三项之后依次接入三组查询，合计 12 项。每项都要求 `project:read`、项目空间开关和当前账号的项目读取权限。[公共层](../../mcp-access.md)负责认证、授权、注册和审计。客户端能发现的工具以[正式名单](../../../api/application/mcp/projectTools.ts)为准。只从统一导出筛选一次，不再追加专项数组。[原件下载](../../tasks/402-project-mcp-download.md)单独接入。
+
+- #396 [业务查询](project-mcp-business.md)包含 `list_my_tasks`、`list_project_requirements`、`list_project_risks`。首批和本组共用[查询入口校验](../../../api/application/project/mcp/readTool.ts)，从公共层身份取用户 ID 和角色，按契约校验参数，统一拒绝不可见对象。
+- #397 [计划查询](../../tasks/397-project-mcp-plan.md)包含 `list_project_plan`、`get_project_gantt`、`get_project_progress`。保留项目计划开关、日期和进度规则。
+- #401 [资料查询](../../tasks/401-project-mcp-library.md)包含 `list_project_files`、`get_project_file`、`read_project_file`。资料可见性、正文权限和分段版本由资料链路核对。
+
+首批[参数契约](../../../contracts/projectMcp.ts)同时生成发现用的 JSON Schema 和运行时严格校验，不能传入操作者或额外字段。任务查询还需要项目计划开关。
 
 | 工具 | 业务参数 | 结果 |
 | --- | --- | --- |
@@ -75,9 +81,10 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 | `get_project` | `projectId` | 列表字段及背景、目标、范围、完成标准、当前情况和工作台概况统计 |
 | `list_project_tasks` | `projectId`，可选单个 `status` | 项目 ID 及任务编号、标题、有效关联需求、负责人、协作人、状态、排期、受阻原因和备注 |
 
-- 两个列表按 ID 降序，`limit` 默认 20，范围 1 到 50。空页返回 `items: []`，末页的 `nextCursor` 为 `null`。下一页保持原筛选，将上次的 `nextCursor` 作为 `cursor`。每次请求重新判权。
+- 首批两个列表按 ID 降序，`limit` 默认 20，范围 1 到 50。空页返回 `items: []`，末页的 `nextCursor` 为 `null`。下一页保持原筛选，将上次的 `nextCursor` 作为 `cursor`。每次请求重新判权。
 - [分页仓储](../../../db/repositories/project/projectMcp.ts)在同一读事务中应用 [projectScope](../../../api/repositories/accessScope.ts) 并读取当页关联。仅返回未删除任务，需求和协作关系还须匹配项目和任务。详情走 [readProjectOverview](../../../api/application/project/readProject.ts)。只返回指定业务字段，无权与不存在的项目返回相同错误，异常交给公共 RPC 层处理。
-- [专项测试](../../../tests/integration/projectMcpTools.test.ts)在内存库中将实际工具接入公共注册点，验证发现、授权、数据与工作台一致、业务数据不变和报价工具共存。正式注册后还需由获授权的测试账号使用 Codex 客户端核对发现、查询及撤权。
+- [入口测试](../../../tests/integration/projectMcpTools.test.ts)分别检查 12 项定义和当前正式名单，核对未注册工具按未知名称拒绝、报价权限隔离及审计。[组合测试](../../../tests/integration/projectMcpBusiness.test.ts)使用[测试装配](../../../tests/support/projectMcpQueries.ts)替换名单，用同一令牌跨组查询受限项目并验证退出后失效。
+- 公共维护人正式接入九项时，同步更新入口的发现和拒绝断言，移除业务、计划及资料三套测试对公共名单的替换，保留明确的查询清单断言。用两个授权测试账号在 Codex 核对发现、实际调用与撤权。回退先恢复公共名单，再撤回项目侧汇总，保留专项实现、业务数据与审计。
 
 ## 数据、权限和调用方
 

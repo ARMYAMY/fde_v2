@@ -1,38 +1,17 @@
-import { TRPCError } from "@trpc/server";
-import { z } from "zod";
+import type { z } from "zod";
 import {
   getProjectInput, listProjectsInput, listProjectTasksInput,
   type ListProjectsInput, type ListProjectTasksInput,
 } from "@contracts/projectMcp";
 import { readMcpProjects, readMcpTasks } from "@db/repositories/project/projectMcp";
 import type { ProjectActor } from "../../../domain/project/access";
-import { assertProjectPlanEnabled, assertProjectSpaceEnabled } from "../../services/featureFlags";
+import { assertProjectPlanEnabled } from "../../services/featureFlags";
 import type { McpTool } from "../mcp/tool";
+import { projectMcpBusinessTools } from "./mcp/businessQueries";
+import { projectMcpLibraryTools } from "./mcp/libraryQueries";
+import { projectMcpPlanTools } from "./mcp/planQueries";
+import { projectReadTool, requireVisible } from "./mcp/readTool";
 import { readProjectOverview } from "./readProject";
-
-function projectReadTool<Input>(
-  name: string,
-  description: string,
-  schema: z.ZodType<Input>,
-  read: (actor: ProjectActor, input: Input) => unknown
-): McpTool {
-  return {
-    name, description,
-    requiredScope: "project:read",
-    inputSchema: { ...z.toJSONSchema(schema, { io: "input" }), type: "object" },
-    async execute(user, args) {
-      assertProjectSpaceEnabled();
-      const parsed = schema.safeParse(args);
-      if (!parsed.success) throw new TRPCError({ code: "BAD_REQUEST", message: "项目查询参数无效" });
-      return read({ id: user.id, role: user.role }, parsed.data);
-    },
-  };
-}
-
-function requireVisible<T>(value: T | null): T {
-  if (value === null) throw new TRPCError({ code: "FORBIDDEN", message: "项目不可访问" });
-  return value;
-}
 
 function person(row: { userId: number; username: string; displayName: string | null }) {
   return { userId: row.userId, name: row.displayName || row.username };
@@ -101,8 +80,12 @@ function listTasks(actor: ProjectActor, input: ListProjectTasksInput) {
   };
 }
 
+// Query definitions only. Public registration and file transfers have separate entry points.
 export const projectMcpTools: readonly McpTool[] = [
   projectReadTool("list_projects", "按名称或编号搜索全部可读项目或本人参与的项目，返回阶段、状态和人员。nextCursor 为空表示已读完。", listProjectsInput, listProjects),
   projectReadTool("get_project", "查询指定项目的概况、背景、目标、范围、完成标准、人员和业务统计。", getProjectInput, getProject),
   projectReadTool("list_project_tasks", "按状态查询单个项目的任务、关联需求、负责人、协作人、排期和备注。nextCursor 为空表示已读完。", listProjectTasksInput, listTasks),
+  ...projectMcpBusinessTools,
+  ...projectMcpPlanTools,
+  ...projectMcpLibraryTools,
 ];
