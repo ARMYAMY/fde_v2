@@ -3,7 +3,7 @@ import { createRouter, protectedQuery } from "../../middleware";
 import type { CustomerActor } from "../../services/customerPolicy";
 import type { materialStore } from "../../application/knowledge-pack/stage";
 import { assembleMaterials } from "../../application/knowledge-pack/materials";
-import { confirmText, materialSelection, uploadName } from "@contracts/knowledgeMaterials";
+import { stagedSelection, confirmText, materialSelection, uploadName } from "@contracts/knowledgeMaterials";
 import { visitMaterialVisitInput } from "@contracts/visitMaterialOrganization";
 
 const draft = z.object({draftId:z.string().uuid()}).strict();
@@ -15,6 +15,8 @@ type Store = ReturnType<typeof materialStore>;
 // The shared router provides a server-owned draft resolver, never an expiry or path from the client.
 export function createMaterialRouter(open:(actor:CustomerActor,draftId:string)=>Store) {
   return createRouter({
+    analyze:protectedQuery.input(stagedSelection).mutation(({ctx,input})=>
+      assembleMaterials(ctx.user,input.refs,"analyze",null,open(ctx.user,input.draftId).resolve)),
     confirm:protectedQuery.input(draft.merge(confirmText)).mutation(({ctx,input})=>{
       const {draftId,...confirmation} = input;
       return open(ctx.user,draftId).confirm(confirmation);

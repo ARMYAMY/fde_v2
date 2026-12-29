@@ -70,8 +70,12 @@ function readIn(tx:AppTransaction, actor:CustomerActor, groupId:number) {
 }
 
 export function knowledgeSnapshot(actor:CustomerActor, groupId:number) {
-  // Internal readIn remains authoritative for version checks and writes.
-  return projectGroupContacts(groupId, getDb().transaction(tx => readIn(tx,actor,groupId).snapshot));
+  return projectGroupContacts(groupId, getDb().transaction(tx => knowledgeSnapshotIn(tx,actor,groupId)));
+}
+
+// Internal only: adoption compares authoritative values in the caller's transaction.
+export function knowledgeSnapshotIn(tx:AppTransaction, actor:CustomerActor, groupId:number) {
+  return readIn(tx,actor,groupId).snapshot;
 }
 
 // Internal only. The outer caller supplies the frozen candidate bindings after review authorization.

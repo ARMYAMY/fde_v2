@@ -83,5 +83,10 @@ export function useTextFiles(initial: { textFiles: TextFileEntry[]; textInput: s
     files.current = files.current.filter(file => file.id !== id);
     publish(removed?.status !== 'ready');
   };
-  return { append, remove, clear, replace, retry };
+  const toggle = (id: string) => {
+    files.current = files.current.map(file => file.id === id && file.status === 'ready'
+      ? { ...file, excluded: !file.excluded } : file);
+    publish();
+  };
+  return { append, remove, clear, toggle, replace, retry };
 }
