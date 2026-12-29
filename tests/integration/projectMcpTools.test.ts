@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { eq } from "drizzle-orm";
@@ -5,7 +6,7 @@ import * as schema from "@db/schema";
 import { migrateQuoteAgent } from "@db/quote-agent-schema";
 import { migrateQuoteMemory } from "@db/quote-memory-schema";
 import { migrateQuoteRetro } from "@db/quote-retro-schema";
-import { projectQueryNames } from "../support/projectMcpQueries";
+import { projectQueryNames as names } from "../support/projectMcpQueries";
 import { projectMcpTools } from "../../api/application/project/projectMcpTools";
 import { createApp } from "../../api/app";
 import { appRouter } from "../../api/router";
@@ -32,7 +33,12 @@ vi.mock("../../api/queries/connection", async importOriginal => {
 const db = getDb();
 const sqlite = getSqliteClient();
 const app = createApp();
-const names = ["list_projects", "get_project", "list_project_tasks"];
+const fileQueries = new Set(["get_project_file", "read_project_file"]);
+
+function queryArgs(name: string, projectId: number) {
+  if (name === "list_projects" || name === "list_my_tasks") return {};
+  return fileQueries.has(name) ? { projectId, sourceDocumentId: 1 } : { projectId };
+}
 
 beforeAll(async () => {
   const empty = await generateSQLiteDrizzleJson({});
@@ -140,7 +146,7 @@ function businessSnapshot() {
 
 describe("project:read via MCP", () => {
   it("exports exactly twelve distinct project queries independently of the public allowlist", () => {
-    expect(projectMcpTools.map(tool => tool.name)).toEqual(projectQueryNames);
+    expect(projectMcpTools.map(tool => tool.name)).toEqual(names);
     expect(new Set(projectMcpTools.map(tool => tool.name)).size).toBe(12);
     for (const tool of projectMcpTools) {
       expect(tool.requiredScope).toBe("project:read");
@@ -148,7 +154,7 @@ describe("project:read via MCP", () => {
     }
   });
 
-  it("discovers exactly three scoped tools with strict schemas, without changing quote access", async () => {
+  it("discovers exactly twelve scoped tools with strict schemas, without changing quote access", async () => {
     const { reader, restricted: projectId } = fixture();
     const { token } = await reader.issue();
     const tools = await discover(token);
@@ -158,15 +164,33 @@ describe("project:read via MCP", () => {
     expect(await rest.json()).toEqual({ tools });
     for (const tool of tools) {
       expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
-      if (tool.name !== "list_projects") expect(tool.inputSchema).toMatchObject({ required: ["projectId"] });
+      if (tool.name === "list_projects" || tool.name === "list_my_tasks") continue;
+      const required = fileQueries.has(tool.name) ? ["projectId", "sourceDocumentId"] : ["projectId"];
+      expect(tool.inputSchema).toMatchObject({ required });
     }
     await denied(token, "list_quote_baselines");
     const quote = await reader.issue(["quote"]);
-    expect((await discover(quote.token)).map(t => t.name)).not.toContain("get_project");
-    for (const name of names) await denied(quote.token, name, name === "list_projects" ? {} : { projectId });
+    const quoteNames = (await discover(quote.token)).map(t => t.name);
+    expect(quoteNames.filter(name => names.includes(name))).toEqual([]);
+    for (const name of names) await denied(quote.token, name, queryArgs(name, projectId));
     const both = await reader.issue(["project:read", "quote"]);
     expect((await invoke(both.token, "list_quote_baselines")).isError).toBe(false);
     expect(await query(both.token, "get_project", { projectId })).toMatchObject({ id: projectId });
+  });
+
+  it("keeps historical quote-only tokens out of all twelve registered queries", async () => {
+    const { reader, restricted: projectId } = fixture();
+    const token = "fde_pat_" + "x".repeat(43);
+    sqlite.prepare(`INSERT INTO quote_agent_tokens(user_id,name,token_hash,prefix,token_version)
+      SELECT id,'legacy',?,?,token_version FROM users WHERE id=?`)
+      .run(createHash("sha256").update(token).digest("hex"), token.slice(0, 16) + "…", reader.id);
+    const visible = (await discover(token)).map(tool => tool.name);
+    expect(visible).toContain("list_quote_baselines");
+    expect(visible.filter(name => names.includes(name))).toEqual([]);
+    for (const name of names) await denied(token, name, queryArgs(name, projectId));
+    const events = db.select().from(schema.auditLogs).where(eq(schema.auditLogs.action, "mcp.operation")).all()
+      .filter(row => row.actorUserId === reader.id && row.afterJson?.outcome === "denied");
+    expect(events.map(row => row.afterJson?.tool).sort()).toEqual([...names].sort());
   });
 
   it("adds only the independent download tool when enabled and restores the query list when disabled", async () => {
@@ -186,10 +210,10 @@ describe("project:read via MCP", () => {
     }
   });
 
-  it("rejects each unregistered query as unknown before dispatch, even with project:read", async () => {
+  it("rejects unregistered writes and queries as unknown before dispatch, even with project:read", async () => {
     const { reader, restricted: projectId } = fixture();
     const { token, id } = await reader.issue();
-    const pending = projectQueryNames.filter(name => !names.includes(name));
+    const pending = ["create_project", "update_project_task", "list_project_secrets"];
     for (const name of pending) await denied(token, name, { projectId });
     const events = db.select().from(schema.auditLogs).where(eq(schema.auditLogs.action, "mcp.operation")).all()
       .filter(row => row.entityId === id && row.actorUserId === reader.id);
@@ -285,7 +309,7 @@ describe("project:read via MCP", () => {
     await denied(token, "list_project_tasks", { projectId });
     await query(token, "get_project", { projectId });
     Object.assign(env, { featureProjectPlan: true, featureProjectSpace: false });
-    for (const name of names) await denied(token, name, name === "list_projects" ? {} : { projectId });
+    for (const name of names) await denied(token, name, queryArgs(name, projectId));
   });
 
   it("matches workbench overview and task data, excludes deleted and foreign rows, and makes no business writes", async () => {

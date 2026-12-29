@@ -5,19 +5,27 @@
 1. 先点「验证连接」。页面仅向当前站点发送初始化、初始化通知和工具列表请求。空列表表示认证成功，尚无匹配工具。此时不要为了看到工具而扩大授权。
 2. 复制卡片的 Codex TOML 到个人 `~/.codex/config.toml`。保留现有 `fde_quote` 服务名，已有同名段时更新一次。使用卡片中的交互命令设置 `FDE_QUOTE_TOKEN`，不要将明文写入文件、聊天、截图或命令历史。确认目标为可信的工作台 HTTPS 地址。证书错误请联系维护者核对信任链。
 3. 从该终端启动 Codex CLI，用 `/mcp` 查看服务和工具。图形客户端须在启动环境中获得同名变量，重启后再核对工具。详见 [Codex MCP 配置](https://developers.openai.com/codex/mcp/)。
-4. 比较客户端与网页列出的工具。仅授权项目查询时，应看到 `list_projects`、`get_project`、`list_project_tasks`，不能调用报价工具。仅授权报价或使用旧令牌时，应看不到项目工具。开启原件下载时网页还会列出 `download_project_file`，Codex 远程配置会单独禁用它。若缺少其他工具，先核对连接的站点和令牌配置。
+4. 比较客户端与网页列出的工具。仅授权项目查询时，应看到下表的 12 个只读工具，不能调用报价工具。仅授权报价或使用旧令牌时，应看不到项目工具。开启原件下载时网页还会列出 `download_project_file`，Codex 远程配置会单独禁用它。若缺少其他工具，先核对连接的站点和令牌配置。
 
 ## 隔离环境联调
 
 使用两位合成成员和一个仅成员甲可读的受限测试项目。确认环境已开启项目空间和项目计划。两人各用自己的项目查询令牌，分别在 Codex 中操作。
 
 1. 甲调用 `list_projects`，把返回的项目 `id` 作为 `projectId` 传给 `get_project` 和 `list_project_tasks`，对照工作台核对详情与任务。
-2. 乙的列表中不应出现该项目。用同一编号查询详情和任务时，不应获得项目内容。移除甲的项目权限后，甲用原令牌重试也应被拒绝。
-3. 撤销测试令牌后再发起新请求，应返回 HTTP 401。移除测试环境变量。网页「验证连接」只检查握手和工具发现，仍须单独记录实际客户端调用结果。
+2. 用甲的同一令牌查询本人的任务、项目需求、风险、计划、甘特图和进度。用 `list_project_files` 返回的 `sourceDocumentId` 与对应 `projectId` 查询资料详情、读取合成正文。检查续读的版本与偏移量，禁止把资料 ID 用于其他项目。
+3. 乙的项目列表和本人任务中不应出现该受限项目。指定该项目查询应被拒绝。移除甲的项目权限后，用原令牌重试上述查询，列表应排除该项目，指定项目的查询应被拒绝。
+4. 撤销测试令牌后再发起新请求，应返回 HTTP 401。移除测试环境变量。网页「验证连接」只检查握手和工具发现，仍须单独记录实际客户端调用结果。
 
 ## 项目工具接入
 
-公共层在 [路由](../api/routes/mcp.ts) 组合报价和[项目注册表](../api/application/mcp/projectTools.ts)。[项目工具](../api/application/project/projectMcpTools.ts) 实现 [McpTool](../api/application/mcp/tool.ts) 接口，公共层默认注册上述三个要求 `project:read` 的查询。项目模块严格解析业务参数，只使用 execute 的首参作为当前用户，逐对象判权。禁止从参数中接收操作者、角色或凭据。测试替身只在 Vitest 中加载。
+公共层在 [路由](../api/routes/mcp.ts) 组合报价和[项目注册表](../api/application/mcp/projectTools.ts)。[项目工具](../api/application/project/projectMcpTools.ts) 实现 [McpTool](../api/application/mcp/tool.ts) 接口，公共层只从项目统一导出筛选下列 12 项 `project:read` 查询。项目模块严格解析业务参数，只使用 execute 的首参作为当前用户，逐对象判权。禁止从参数中接收操作者、角色或凭据。以下查询与原件下载分开注册。项目编辑保持关闭。
+
+| 用途 | 工具 |
+| --- | --- |
+| 项目及任务 | `list_projects`、`get_project`、`list_project_tasks` |
+| 个人任务、需求、风险 | `list_my_tasks`、`list_project_requirements`、`list_project_risks` |
+| 计划、甘特图、进度 | `list_project_plan`、`get_project_gantt`、`get_project_progress` |
+| 资料列表、详情、正文 | `list_project_files`、`get_project_file`、`read_project_file` |
 
 授权判断使用完整 PAT 的哈希匹配和账号实时状态，展示前缀不参与授权。旧版无范围令牌固定为 quote，新格式支持 quote、project:read 或两者，旧服务无法识别新版令牌。复用原令牌表，回退不改表，不恢复旧授权。审计按用户、令牌记录 ID、时间、传输方式、已注册工具名和结果追溯，不记录参数、响应正文或令牌明文。
 

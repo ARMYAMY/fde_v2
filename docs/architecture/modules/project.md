@@ -83,8 +83,8 @@ Issue #120 本批的 AI 路径为：原 `requestAiAnalysis` 路由保留 schema�
 
 - 首批两个列表按 ID 降序，`limit` 默认 20，范围 1 到 50。空页返回 `items: []`，末页的 `nextCursor` 为 `null`。下一页保持原筛选，将上次的 `nextCursor` 作为 `cursor`。每次请求重新判权。
 - [分页仓储](../../../db/repositories/project/projectMcp.ts)在同一读事务中应用 [projectScope](../../../api/repositories/accessScope.ts) 并读取当页关联。仅返回未删除任务，需求和协作关系还须匹配项目和任务。详情走 [readProjectOverview](../../../api/application/project/readProject.ts)。只返回指定业务字段，无权与不存在的项目返回相同错误，异常交给公共 RPC 层处理。
-- [入口测试](../../../tests/integration/projectMcpTools.test.ts)分别检查 12 项定义和当前正式名单，核对未注册工具按未知名称拒绝、报价权限隔离及审计。[组合测试](../../../tests/integration/projectMcpBusiness.test.ts)使用[测试装配](../../../tests/support/projectMcpQueries.ts)替换名单，用同一令牌跨组查询受限项目并验证退出后失效。
-- 公共维护人正式接入九项时，同步更新入口的发现和拒绝断言，移除业务、计划及资料三套测试对公共名单的替换，保留明确的查询清单断言。用两个授权测试账号在 Codex 核对发现、实际调用与撤权。回退先恢复公共名单，再撤回项目侧汇总，保留专项实现、业务数据与审计。
+- [入口测试](../../../tests/integration/projectMcpTools.test.ts)分别检查 12 项定义和当前正式名单，核对未注册工具按未知名称拒绝、报价权限隔离及审计。[组合测试](../../../tests/integration/projectMcpBusiness.test.ts)通过正式注册表对照[独立预期清单](../../../tests/support/projectMcpQueries.ts)，用同一令牌跨组查询受限项目并验证退出后失效。
+- 业务、计划和资料测试均使用正式注册表。用两个授权测试账号在 Codex 核对发现、实际调用与撤权。回退先恢复公共名单，再撤回项目侧汇总，保留专项实现、业务数据与审计。
 
 ## 数据、权限和调用方
 

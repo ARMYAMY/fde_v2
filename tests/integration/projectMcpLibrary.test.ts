@@ -15,7 +15,6 @@ import { env } from "../../api/lib/env";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
 import { issueAgentToken, revokeAgentToken } from "../../api/services/quoteAgentService";
 
-vi.mock("../../api/application/mcp/projectTools", () => import("../support/projectMcpQueries"));
 vi.mock("../../api/queries/connection", async importOriginal => {
   const actual = await importOriginal<typeof import("../../api/queries/connection")>();
   const { default: Database } = await import("better-sqlite3");
