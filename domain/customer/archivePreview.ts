@@ -3,6 +3,7 @@ export type ArchiveReviewCandidate = {
   fieldKey: string;
   label: string;
   notice?: string;
+  previewOnly?: boolean;
 } & (
   | { kind: "single"; before: string | null; incoming: string }
   | { kind: "list"; before: readonly string[] | null; incoming: readonly string[] }
@@ -28,6 +29,7 @@ type ArchiveChange = {
   before: ArchiveReviewValue;
   after: Exclude<ArchiveReviewValue, null>;
   evidence?: ArchiveEvidenceAddition;
+  previewOnly?: boolean;
 };
 
 const singleDecisions: readonly ArchiveDecision[] = ["replace", "defer"];
@@ -90,15 +92,10 @@ export function previewCustomerArchive(groups: readonly ArchiveReviewGroup[], de
       if (candidate.kind === "list" && decision !== "replace") {
         const value = current?.after ?? before;
         const previous = value !== null && typeof value !== "string" ? value : [];
-        const seen = new Set(previous);
-        const additions = decision === "append" ? candidate.incoming : candidate.incoming.filter((entry) => {
-          if (seen.has(entry)) return false;
-          seen.add(entry);
-          return true;
-        });
-        after = [...previous, ...additions];
+        const combined = [...previous, ...candidate.incoming];
+        after = decision === "append" ? combined : [...new Set(combined)];
       }
-      byField.set(fieldKey, { fieldKey, label, before, after });
+      byField.set(fieldKey, { fieldKey, label, before, after, ...(candidate.previewOnly ? { previewOnly: true } : {}) });
     }
   }
 

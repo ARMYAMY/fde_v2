@@ -63,6 +63,7 @@ beforeAll(async () => {
   for (const sql of await generateSQLiteMigration(empty, current))
     sqlite.exec(sql);
   sqlite.exec(await readFile("db/bootstrap/library-repositories.sql", "utf8"));
+  sqlite.exec(await readFile("db/bootstrap/knowledge-project-attachments.sql", "utf8"));
 }, 30_000);
 beforeEach(async () => {
   sqlite.exec("SAVEPOINT library_purge");

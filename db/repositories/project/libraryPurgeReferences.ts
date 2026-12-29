@@ -1,9 +1,11 @@
+import { hasProjectSourceIn } from "../knowledge-pack/projectMaterials";
 import { sql } from "drizzle-orm";
 import type { AppTransaction } from "../../../api/queries/connection";
 
 // Some lineage lives in JSON (AI runs) or plain ids (replacement versions)
 // rather than foreign keys. An archived/historical consumer still counts.
 export function hasLibraryFileEvidence(tx: AppTransaction, id: number) {
+  if (hasProjectSourceIn(tx, id)) return true;
   const row = tx.get<{ used: number }>(sql`SELECT
     EXISTS (SELECT 1 FROM project_ai_runs r, json_each(r.source_scope_json) s
       WHERE cast(s.value AS INTEGER)=${id})

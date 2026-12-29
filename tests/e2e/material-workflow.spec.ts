@@ -3,7 +3,7 @@ import { loginProjectUser, projectApi } from "../support/projectBrowser";
 import { materialReviewPath } from "../../src/components/knowledge-pack/materialContext";
 import { organizeVisitMaterialInput } from "../../contracts/visitMaterialOrganization";
 import { commitmentReviewInput } from "../../contracts/customerConfirmedCommitments";
-import { reviewCommitmentFixture, seedCommitmentFixture } from "../support/customerCommitmentFixtures";
+import { ownerPreviewFixture, reviewCommitmentFixture, seedCommitmentFixture } from "../support/customerCommitmentFixtures";
 
 async function ensureMobileSidebarClosed(page: Page) {
   if ((page.viewportSize()?.width ?? 1440) >= 1024) return;
@@ -254,6 +254,110 @@ for (const width of [1440, 1024, 390, 375]) test(`same-visit batches traverse re
     } finally { await deniedContext.close(); }
   }
   expect(await models()).toBe(beforeReview);
+  expect(errors).toEqual([]);
+});
+
+test("previews owner and date independently without silently adopting only the supported selections", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await loginProjectUser(page);
+  const api = projectApi(page);
+  const name = `合成字段预览客户-${crypto.randomUUID()}`;
+  const saved = await api.customer.saveVisitMaterials.mutate({
+    submissionId: crypto.randomUUID(), newCustomerName: name, content: seedCommitmentFixture.content,
+  });
+  const visit = { customerGroupId: saved.customerGroupId, visitId: saved.visitId };
+  const first = (await api.visitAnalysis.listMaterialBatches.query(visit)).batches[0].versions[0];
+  const seedMaterial = { ...visit, batchId: first.batchId, version: first.version };
+  const seedTask = await api.visitAnalysis.organizeMaterialBatch.mutate({ ...seedMaterial, requestId: crypto.randomUUID() });
+  await expect.poll(async () => (await api.visitAnalysis.getMaterialBatch.query(seedMaterial)).status).toBe("done");
+  const seedResult = await api.visitAnalysis.getMaterialBatch.query(seedMaterial);
+  const seedRef = { ...seedMaterial, taskId: seedTask.taskId, summaryId: seedResult.resultId! };
+  const seedAnalysis = await api.visitAnalysis.materialResult.query(seedRef);
+  const seedArchive = await api.visitAnalysis.confirmedCommitments.query(seedRef);
+  const seedProjection = await api.candidate.materialCandidates.query(seedRef);
+  await api.candidate.reviewCommitments.mutate({
+    ...seedRef, analysisVersion: seedAnalysis.analysisVersion, expectedTaskVersion: seedAnalysis.taskVersion,
+    expectedReviewToken: seedAnalysis.reviewToken, archiveSnapshotVersion: seedArchive.archiveSnapshotVersion,
+    summary: seedAnalysis.summary, decisions: seedProjection.items.map(item => ({
+      candidateId: item.candidateId, candidateVersion: seedAnalysis.analysisVersion,
+      expectedCandidateVersion: item.version!, operation: "create" as const,
+    })),
+  });
+  const original = await api.visitAnalysis.confirmedCommitments.query(seedRef);
+  const target = original.items.find(item => item.value.content === ownerPreviewFixture.content)!;
+  expect(target.confirmation).toBe("accepted");
+  const actionsBefore = await api.actionItem.list.query({ customerGroupId: saved.customerGroupId });
+  const content = [ownerPreviewFixture.marker, `preview-target-${target.id}`, ownerPreviewFixture.quote, ownerPreviewFixture.additionQuote].join("\n");
+  const next = await api.visitAnalysis.appendVisitMaterials.mutate({ ...visit, submissionId: crypto.randomUUID(), content });
+  const back = `/customers/${encodeURIComponent(name)}?${new URLSearchParams({ groupId: String(saved.customerGroupId), view: "visits", visit: saved.slug })}`;
+  await page.goto(`/#${materialReviewPath(next, back)}`);
+  await page.getByRole("button", { name: "整理并预览", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "本次整理结果核对", exact: true })).toBeVisible();
+  const result = await api.visitAnalysis.getMaterialBatch.query(next);
+  const ref = { ...next, taskId: result.taskId!, summaryId: result.resultId! };
+  const before = await api.visitAnalysis.confirmedCommitments.query(ref);
+  const pending = await api.candidate.inbox.query({ customerGroupId: visit.customerGroupId, sourceVisitId: visit.visitId, status: "pending", limit: 50 });
+  expect(pending.items).toHaveLength(2);
+  const disposition = page.getByRole("group", { name: "承诺候选处置", exact: true });
+  const owner = disposition.getByRole("combobox", { name: /发送验收清单.*承诺方/ });
+  const date = disposition.getByRole("combobox", { name: /发送验收清单.*到期日/ });
+  const addition = disposition.getByRole("combobox", { name: /新增承诺/ });
+  const adopt = page.getByRole("button", { name: "确认采用并保存", exact: true });
+  await disposition.getByRole("button", { name: "覆盖（2 项）", exact: true }).click();
+  await addition.selectOption("append");
+  await expect(owner).toHaveValue("replace");
+  await expect(date).toHaveValue("replace");
+  await expect(page.getByRole("status").filter({ hasText: "当前选择包含仅供预览" })).toBeVisible();
+  await expect(adopt).toBeDisabled();
+  await disposition.getByRole("button", { name: "预览档案变更", exact: true }).click();
+  const preview = disposition.getByRole("region", { name: "累计档案预览", exact: true });
+  await expect(preview).toContainText("我方");
+  await expect(preview).toContainText(ownerPreviewFixture.dueDate);
+  await date.selectOption("defer");
+  await expect(preview.getByRole("heading", { name: "发送验收清单 · 到期日", exact: true })).toHaveCount(0);
+  await expect(preview).toContainText("暂缓项");
+  await expect(adopt).toBeDisabled();
+  for (const width of [1440, 1024, 390, 375]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await ensureMobileSidebarClosed(page);
+    await expect(preview).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach(`commitment-owner-preview-${width}`, {
+      body: await disposition.screenshot({ type: "jpeg", quality: 55 }), contentType: "image/jpeg",
+    });
+  }
+  await disposition.getByRole("button", { name: "退出预览", exact: true }).click();
+  await expect(owner).toHaveValue("replace");
+  await expect(date).toHaveValue("defer");
+  await expect(adopt).toBeDisabled();
+  await owner.selectOption("defer");
+  await expect(adopt).toBeEnabled();
+  await expect(page.getByRole("status").filter({ hasText: "当前选择包含仅供预览" })).toHaveCount(0);
+  expect((await api.visitAnalysis.confirmedCommitments.query(ref)).items).toEqual(before.items);
+  expect((await api.visitAnalysis.confirmedCommitments.query(ref)).archiveSnapshotVersion).toBe(before.archiveSnapshotVersion);
+  expect(await api.actionItem.list.query({ customerGroupId: saved.customerGroupId })).toEqual(actionsBefore);
+  expect(await api.candidate.inbox.query({ customerGroupId: visit.customerGroupId, sourceVisitId: visit.visitId, status: "pending", limit: 50 })).toEqual(pending);
+  const calls = (await (await page.request.get("/__test__/material-model-calls")).json()).calls as number;
+  await page.reload();
+  await expect(owner).toHaveValue("");
+  await expect(date).toHaveValue("");
+  await expect(addition).toHaveValue("");
+  await expect(adopt).toBeDisabled();
+  expect((await api.visitAnalysis.confirmedCommitments.query(ref)).items).toEqual(before.items);
+  expect((await (await page.request.get("/__test__/material-model-calls")).json()).calls).toBe(calls);
+  await owner.selectOption("defer");
+  await date.selectOption("defer");
+  await addition.selectOption("append");
+  await expect(adopt).toBeEnabled();
+  await adopt.click();
+  await expect(page.getByRole("status").filter({ hasText: "已采用 1 项，暂缓 1 项" })).toBeVisible();
+  const after = await api.visitAnalysis.confirmedCommitments.query(ref);
+  for (const item of before.items) expect(after.items.find(entry => entry.id === item.id)).toEqual(item);
+  expect(after.items).toHaveLength(before.items.length + 1);
+  expect(after.items.find(item => item.value.content === ownerPreviewFixture.addition)?.value.owner).toBe("customer");
+  expect(await api.customer.listByName.query({ name })).toHaveLength(1);
+  expect((await (await page.request.get("/__test__/material-model-calls")).json()).calls).toBe(calls);
   expect(errors).toEqual([]);
 });
 

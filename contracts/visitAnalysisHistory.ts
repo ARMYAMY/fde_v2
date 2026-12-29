@@ -6,6 +6,8 @@ export type VisitAnalysisCitation = {
   quote: string;
   start: number;
   end: number;
+  /** Display-only quote differs from the original; do not use it to locate raw text. */
+  anonymized?: true;
 };
 
 export type VisitAnalysisCandidateValue =

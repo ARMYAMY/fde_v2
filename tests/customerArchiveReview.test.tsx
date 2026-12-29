@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { adaptArchiveComparison } from "../domain/customer/archiveComparisonPreview";
 import type { ArchiveDecision, ArchiveDecisions, ArchiveReviewGroup } from "../domain/customer/archivePreview";
 import CustomerArchiveReview from "../src/components/customer/CustomerArchiveReview";
 
@@ -120,6 +121,128 @@ describe("客户档案变更预览", () => {
     await clickButton("预览档案变更");
     expect(preview()?.textContent?.match(/仓储组/g)).toHaveLength(2);
     expect(groups).toEqual(original);
+  });
+
+  it("列表合并按首次出现顺序去除新旧重复，追加和覆盖保留各自内容并可反悔", async () => {
+    const duplicateGroups: readonly ArchiveReviewGroup[] = [{
+      id: "scope", label: "演示范围", candidates: [{
+        id: "attendees", fieldKey: "attendees", label: "参会部门", kind: "list",
+        before: ["仓储组", "仓储组", "财务组"], incoming: ["仓储组", "合规组", "合规组"],
+      }],
+    }];
+    const original = structuredClone(duplicateGroups);
+    const values = () => [...preview()!.querySelectorAll("dd")]
+      .map(element => [...element.querySelectorAll("li")].map(item => item.textContent));
+    await act(async () => root.render(<CustomerArchiveReview reviewKey="duplicate-list" groups={duplicateGroups} />));
+    await choose("参会部门", "append");
+    await clickButton("预览档案变更");
+    expect(values()).toEqual([
+      ["仓储组", "仓储组", "财务组"],
+      ["仓储组", "仓储组", "财务组", "仓储组", "合规组", "合规组"],
+    ]);
+
+    await choose("参会部门", "merge");
+    expect(values()).toEqual([["仓储组", "仓储组", "财务组"], ["仓储组", "财务组", "合规组"]]);
+    await choose("参会部门", "replace");
+    expect(values()).toEqual([["仓储组", "仓储组", "财务组"], ["仓储组", "合规组", "合规组"]]);
+    await choose("参会部门", "merge");
+    expect(values()).toEqual([["仓储组", "仓储组", "财务组"], ["仓储组", "财务组", "合规组"]]);
+    await choose("参会部门", "");
+    expect(statusText()).toContain("0 项拟变更 · 0 项暂缓");
+    expect(preview()?.textContent).toContain("暂无拟变更");
+    expect(values()).toEqual([]);
+    await choose("参会部门", "append");
+    expect(values()).toEqual([
+      ["仓储组", "仓储组", "财务组"],
+      ["仓储组", "仓储组", "财务组", "仓储组", "合规组", "合规组"],
+    ]);
+    await clickButton("退出预览");
+    expect(preview()).toBeNull();
+    expect(decisionControl("参会部门").value).toBe("append");
+    expect(duplicateGroups).toEqual(original);
+  });
+
+  it("承诺方和日期可按组预览覆盖并独立反悔，退出或换轮不改输入", async () => {
+    const comparison = {
+      customerGroupId: 4, visitId: 9, summaryId: 35,
+      items: [{
+        candidateId: "commitment:customer:0", candidateVersion: 3,
+        groupKey: "commitment" as const, status: "conflict", reason: "different_owners",
+        targetKey: "action-item:41",
+        oldValues: [{
+          targetKey: "action-item:41", targetId: 41, version: 2, sourceVisitId: 7,
+          value: { category: "commitment", content: "安排试点评审", owner: "customer", dueDate: "2026-12-15" },
+        }],
+        newValue: { category: "commitment", content: "安排试点评审", owner: "us", dueDate: "2026-12-22" },
+      }],
+    };
+    const original = structuredClone(comparison);
+    const review = adaptArchiveComparison(comparison, "snapshot-1", { commitmentMode: true, previewOwnerChanges: true });
+    const originalGroups = structuredClone(review.groups);
+    const ownerLabel = "安排试点评审 · 承诺方";
+    const dateLabel = "安排试点评审 · 到期日";
+    const card = (label: string) => [...preview()!.querySelectorAll("h5")]
+      .find(element => element.textContent === label)?.closest("li");
+    await act(async () => root.render(<CustomerArchiveReview reviewKey={review.reviewKey} groups={review.groups} />));
+    expect([...decisionControl(ownerLabel).options].map(option => option.value)).toEqual(["", "replace", "defer"]);
+    expect([...decisionControl(dateLabel).options].map(option => option.value)).toEqual(["", "replace", "defer"]);
+
+    await clickButton("全部覆盖");
+    expect(decisionControl(ownerLabel).value).toBe("replace");
+    expect(decisionControl(dateLabel).value).toBe("replace");
+    await clickButton("预览档案变更");
+    expect(statusText()).toContain("2 项拟变更 · 0 项暂缓");
+    expect([...card(ownerLabel)!.querySelectorAll("dd")].map(element => element.textContent)).toEqual(["客户方", "我方"]);
+    expect([...card(dateLabel)!.querySelectorAll("dd")].map(element => element.textContent)).toEqual(["2026-12-15", "2026-12-22"]);
+    for (const label of [ownerLabel, dateLabel]) {
+      expect(card(label)?.textContent).toContain("仅供预览，当前不支持保存此变更。");
+    }
+
+    await choose(dateLabel, "defer");
+    expect(decisionControl(ownerLabel).value).toBe("replace");
+    expect(decisionControl(dateLabel).value).toBe("defer");
+    expect(statusText()).toContain("1 项拟变更 · 1 项暂缓");
+    expect(card(ownerLabel)).toBeDefined();
+    expect(card(dateLabel)).toBeUndefined();
+    expect(preview()?.textContent).toContain("暂缓项");
+    await choose(dateLabel, "");
+    expect(decisionControl(ownerLabel).value).toBe("replace");
+    expect(decisionControl(dateLabel).value).toBe("");
+    expect(statusText()).toContain("1 项拟变更 · 0 项暂缓");
+
+    await choose(dateLabel, "replace");
+    await choose(ownerLabel, "defer");
+    expect(decisionControl(dateLabel).value).toBe("replace");
+    expect(statusText()).toContain("1 项拟变更 · 1 项暂缓");
+    expect(card(ownerLabel)).toBeUndefined();
+    expect(card(dateLabel)).toBeDefined();
+    await choose(ownerLabel, "");
+    expect(decisionControl(ownerLabel).value).toBe("");
+    expect(decisionControl(dateLabel).value).toBe("replace");
+    expect(statusText()).toContain("1 项拟变更 · 0 项暂缓");
+    expect(comparison).toEqual(original);
+    expect(review.groups).toEqual(originalGroups);
+
+    await clickButton("退出预览");
+    expect(preview()).toBeNull();
+    expect(decisionControl(dateLabel).value).toBe("replace");
+    await choose(ownerLabel, "replace");
+    await clickButton("预览档案变更");
+    expect([...card(ownerLabel)!.querySelectorAll("dd")].map(element => element.textContent)).toEqual(["客户方", "我方"]);
+    expect([...card(dateLabel)!.querySelectorAll("dd")].map(element => element.textContent)).toEqual(["2026-12-15", "2026-12-22"]);
+    expect(comparison).toEqual(original);
+    expect(review.groups).toEqual(originalGroups);
+
+    const refreshed = adaptArchiveComparison(comparison, "snapshot-2", { commitmentMode: true, previewOwnerChanges: true });
+    await act(async () => root.render(<CustomerArchiveReview reviewKey={refreshed.reviewKey} groups={refreshed.groups} />));
+    expect(preview()).toBeNull();
+    expect(decisionControl(ownerLabel).value).toBe("");
+    expect(decisionControl(dateLabel).value).toBe("");
+    expect(statusText()).toContain("0 项拟变更 · 0 项暂缓");
+    await clickButton("预览档案变更");
+    expect(preview()?.textContent).toContain("暂无拟变更");
+    expect(preview()?.textContent).not.toContain("仅供预览，当前不支持保存此变更。");
+    expect(comparison).toEqual(original);
   });
 
   it("切换核对轮次时清空上轮的选择和预览", async () => {

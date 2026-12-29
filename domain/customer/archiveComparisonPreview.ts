@@ -1,6 +1,7 @@
 import type { ActionItemCandidatePayload } from "../../contracts/visitAnalysis";
 import type { CommitmentReviewDraft } from "../../contracts/customerConfirmedCommitments";
 import { archiveDecisionOptions } from "./archivePreview";
+import { validCommitmentDate } from "./commitmentAcceptance";
 import type { ArchiveDecisions, ArchiveEvidenceAddition, ArchiveReviewCandidate } from "./archivePreview";
 
 type CommitmentDetails = Pick<ActionItemCandidatePayload, "dueDate"> & { owner: string };
@@ -42,6 +43,7 @@ type ComparedCandidate<Item extends ComparisonItem> = ArchiveReviewCandidate & {
 
 export type ArchiveComparisonOptions = {
   commitmentMode?: boolean;
+  previewOwnerChanges?: boolean;
   reviewKey?: string;
   newEvidenceByCandidateId?: ReadonlyMap<string, ArchiveEvidenceAddition>;
 };
@@ -61,6 +63,32 @@ function isCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function ownerPreviewCandidates(item: ComparisonItem): ArchiveReviewCandidate[] | undefined {
+  const [old] = item.oldValues;
+  const knownOwner = (owner: string | undefined) => owner === "customer" || owner === "us";
+  if (item.groupKey !== "commitment" || item.status !== "conflict" || item.reason !== "different_owners"
+    || item.newValue.category !== "commitment" || !knownOwner(item.newValue.owner)
+    || item.oldValues.length !== 1 || !old || old.value.category !== "commitment" || !knownOwner(old.value.owner)
+    || item.newValue.owner === old.value.owner
+    || !item.targetKey || old.targetKey !== item.targetKey
+    || !Number.isSafeInteger(old.targetId) || !old.targetId || old.targetId <= 0
+    || !Number.isSafeInteger(old.version) || old.version < 0
+    || item.newValue.dueDate === undefined || old.value.dueDate === undefined
+    || !validCommitmentDate(item.newValue.dueDate) || !validCommitmentDate(old.value.dueDate)) return;
+  const fields: { field: string; label: string; before: string | null; incoming: string }[] = [
+    { field: "owner", label: "承诺方", before: ownerLabel(old.value.owner!), incoming: ownerLabel(item.newValue.owner!) },
+  ];
+  if (item.newValue.dueDate != null && item.newValue.dueDate !== old.value.dueDate) {
+    fields.push({ field: "dueDate", label: "到期日", before: old.value.dueDate ?? null, incoming: item.newValue.dueDate });
+  }
+  return fields.map<ArchiveReviewCandidate>(({ field, label, before, incoming }) => ({
+    id: JSON.stringify([item.candidateId, item.candidateVersion, field]),
+    fieldKey: `${item.targetKey}:${field}`, label: `${old.value.content} · ${label}`,
+    kind: "single", before, incoming, previewOnly: true,
+    notice: "此候选包含承诺方变更，当前仅支持预览；暂缓该候选后可采用其他项。",
+  }));
 }
 
 function toReviewCandidate(item: ComparisonItem, options?: ArchiveComparisonOptions): ArchiveReviewCandidate | undefined {
@@ -133,14 +161,16 @@ export function adaptArchiveComparison<Item extends ComparisonItem>(
 ) {
   const groups = new Map<string, { id: string; label: string; candidates: ComparedCandidate<Item>[] }>();
   for (const item of result.items) {
-    const candidate = toReviewCandidate(item, options);
-    if (!candidate) continue;
+    const ownerFields = options?.commitmentMode && options.previewOwnerChanges ? ownerPreviewCandidates(item) : undefined;
+    const candidate = ownerFields ? undefined : toReviewCandidate(item, options);
+    const candidates = ownerFields ?? (candidate ? [candidate] : []);
+    if (!candidates.length) continue;
     let group = groups.get(item.groupKey);
     if (!group) {
       group = { id: item.groupKey, label: groupLabels[item.groupKey], candidates: [] };
       groups.set(item.groupKey, group);
     }
-    group.candidates.push({ ...candidate, source: item });
+    group.candidates.push(...candidates.map(candidate => ({ ...candidate, source: item })));
   }
   return {
     reviewKey: options?.reviewKey ?? JSON.stringify([result.customerGroupId, result.visitId, result.summaryId, archiveSnapshotVersion]),
@@ -148,10 +178,22 @@ export function adaptArchiveComparison<Item extends ComparisonItem>(
   };
 }
 
+export function hasPreviewOnlyChanges(
+  groups: readonly { candidates: readonly ArchiveReviewCandidate[] }[],
+  decisions: ArchiveDecisions,
+): boolean {
+  return groups.some(group => group.candidates.some(candidate => {
+    const decision = decisions.get(candidate.id);
+    return candidate.previewOnly && decision !== undefined && decision !== "defer"
+      && archiveDecisionOptions(candidate).includes(decision);
+  }));
+}
+
 export function commitmentReviewDrafts<Item extends ComparisonItem>(
   groups: readonly { candidates: readonly ComparedCandidate<Item>[] }[],
   decisions: ArchiveDecisions,
 ): CommitmentReviewDraft[] {
+  if (hasPreviewOnlyChanges(groups, decisions)) return [];
   const drafts: CommitmentReviewDraft[] = [];
   for (const group of groups) {
     for (const candidate of group.candidates) {
@@ -181,5 +223,5 @@ export function commitmentReviewDrafts<Item extends ComparisonItem>(
       }
     }
   }
-  return drafts;
+  return [...new Map(drafts.map(draft => [JSON.stringify([draft.candidateId, draft.candidateVersion]), draft])).values()];
 }

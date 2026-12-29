@@ -13,7 +13,7 @@ vi.mock("../src/providers/trpc", () => ({ trpc: { visitAnalysis: {
   confirmedCommitments: { useQuery: api.useQuery },
 } } }));
 
-import { CustomerCommitmentReview } from "../src/features/knowledge-pack/CustomerCommitmentReview";
+import { CustomerCommitmentReview, type CommitmentReviewContext } from "../src/features/knowledge-pack/CustomerCommitmentReview";
 
 const refValue: VisitMaterialResultReference = {
   customerGroupId: 4, visitId: 9, batchId: 6, version: 2, taskId: 21, summaryId: 35,
@@ -63,8 +63,8 @@ function query(data: CustomerCommitmentSnapshot | undefined = snapshot()) {
 let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient | undefined;
-async function render(rows: CandidateReviewRow[] = [row()], onReviewChange?: (drafts: readonly CommitmentReviewDraft[]) => void,
-  options: Pick<ComponentProps<typeof CustomerCommitmentReview>, "candidateBindings"> = {}) {
+async function render(rows: CandidateReviewRow[] = [row()], onReviewChange?: ComponentProps<typeof CustomerCommitmentReview>["onReviewChange"],
+  options: Partial<Pick<ComponentProps<typeof CustomerCommitmentReview>, "candidateBindings" | "disabled" | "refValue" | "unavailableCandidateIds">> = {}) {
   await act(async () => root.render(<CustomerCommitmentReview refValue={refValue} rows={rows} readSource={readSource} onReviewChange={onReviewChange} {...options} />));
 }
 function candidate(index = 0) {
@@ -591,4 +591,178 @@ describe("CustomerCommitmentReview", () => {
     expect(candidate().textContent).not.toContain("无旧值");
     expect(api.useQuery.mock.lastCall?.[0].currentCandidates[0].value.dueDate).toBe(dueDate);
   });
+
+  it("previews owner and date independently while blocking the entire adoption output until every preview-only change is deferred or cancelled", async () => {
+    const current = row();
+    current.existingItemId = 8;
+    const independent = row(1, "独立追加的部署材料承诺");
+    const official = record(8, "accepted", editedContent, "us");
+    official.value = { ...official.value, dueDate: "2027-01-10" };
+    const saved = snapshot([official]);
+    const rows = [current, independent];
+    const before = structuredClone({ rows, saved });
+    const notifications: { drafts: readonly CommitmentReviewDraft[]; context: CommitmentReviewContext | null }[] = [];
+    api.useQuery.mockReturnValue(query(saved));
+    await render(rows, (drafts, context) => { notifications.push({ drafts, context }); }, {
+      candidateBindings: [
+        { candidateId: current.candidate.id, operation: "attach_evidence", targetEntityId: official.id },
+        { candidateId: independent.candidate.id, operation: "create", targetEntityId: null },
+      ],
+    });
+    const ownerLabel = `${editedContent} · 承诺方`;
+    const dateLabel = `${editedContent} · 到期日`;
+    const createDraft = { candidateId: independent.candidate.id, candidateVersion: analysisVersion, operation: "create" };
+    const deferredDraft = { candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "defer" };
+    const preview = () => host.querySelector('[aria-label="累计档案预览"]:not([hidden])');
+    const change = (label: string) => Array.from(preview()?.querySelectorAll("h5") ?? [])
+      .find(heading => heading.textContent === label)?.closest("li");
+    const hasPreviewWarning = () => Array.from(host.querySelectorAll('[role="status"]'))
+      .some(status => status.textContent?.includes("当前选择包含仅供预览"));
+
+    expect(Array.from(decisionControl(ownerLabel).options).map(option => option.value)).toEqual(["", "replace", "defer"]);
+    expect(Array.from(decisionControl(dateLabel).options).map(option => option.value)).toEqual(["", "replace", "defer"]);
+    await choose("新增承诺", "append");
+    expect(notifications.at(-1)?.drafts).toEqual([createDraft]);
+    expect(notifications.at(-1)?.context?.archiveSnapshotVersion).toBe(saved.archiveSnapshotVersion);
+    await click("覆盖（2 项）");
+    expect(decisionControl(ownerLabel).value).toBe("replace");
+    expect(decisionControl(dateLabel).value).toBe("replace");
+    expect(decisionControl("新增承诺").value).toBe("append");
+    expect(notifications.at(-1)).toEqual({ drafts: [], context: null });
+    expect(hasPreviewWarning()).toBe(true);
+    await click("预览档案变更");
+    expect(change(ownerLabel)?.querySelectorAll("dd")[0].textContent).toBe("我方");
+    expect(change(ownerLabel)?.querySelectorAll("dd")[1].textContent).toBe("客户方");
+    expect(change(dateLabel)?.querySelectorAll("dd")[0].textContent).toBe("2027-01-10");
+    expect(change(dateLabel)?.querySelectorAll("dd")[1].textContent).toBe("2027-01-20");
+    expect(change(ownerLabel)?.textContent).toContain("仅供预览，当前不支持保存此变更。");
+    expect(change(dateLabel)?.textContent).toContain("仅供预览，当前不支持保存此变更。");
+
+    await choose(ownerLabel, "defer");
+    expect(decisionControl(dateLabel).value).toBe("replace");
+    expect(change(ownerLabel)).toBeUndefined();
+    expect(change(dateLabel)).toBeDefined();
+    expect(notifications.at(-1)).toEqual({ drafts: [], context: null });
+    await choose(dateLabel, "");
+    expect(notifications.at(-1)?.drafts).toEqual([deferredDraft, createDraft]);
+    expect(notifications.at(-1)?.context).not.toBeNull();
+    expect(hasPreviewWarning()).toBe(false);
+    await choose(ownerLabel, "");
+    expect(notifications.at(-1)?.drafts).toEqual([createDraft]);
+    await choose(dateLabel, "replace");
+    expect(decisionControl(ownerLabel).value).toBe("");
+    expect(notifications.at(-1)).toEqual({ drafts: [], context: null });
+    expect(hasPreviewWarning()).toBe(true);
+    await choose(dateLabel, "defer");
+    await choose(ownerLabel, "defer");
+    expect(notifications.at(-1)?.drafts).toEqual([deferredDraft, createDraft]);
+    expect(notifications.at(-1)?.context?.archiveSnapshotVersion).toBe(saved.archiveSnapshotVersion);
+    expect(hasPreviewWarning()).toBe(false);
+    await click("退出预览");
+    expect(preview()).toBeNull();
+    expect(decisionControl(ownerLabel).value).toBe("defer");
+    expect(decisionControl(dateLabel).value).toBe("defer");
+    expect({ rows, saved }).toEqual(before);
+    expect(readSource).not.toHaveBeenCalled();
+  });
+
+  it.each(["unlinked", "unknown_owner", "missing_mapping", "locked_target", "related_history", "invalid_version", "invalid_date"] as const)(
+    "keeps owner-field replacement unavailable for %s instead of relaxing existing guards", async scenario => {
+      const current = row();
+      current.existingItemId = scenario === "unlinked" ? null : 8;
+      const official = record(8, "accepted", editedContent, scenario === "unknown_owner" ? "legacy-team" : "us");
+      official.value = { ...official.value, dueDate: "2027-01-10" };
+      if (scenario === "locked_target") official.canUpdate = false;
+      if (scenario === "invalid_version") official.version = -1;
+      if (scenario === "invalid_date" && current.current.status === "available" && current.current.value.category === "commitment") {
+        current.current.value.dueDate = "2027-02-30";
+      }
+      const saved = snapshot([official]);
+      if (scenario === "related_history") {
+        saved.relatedHistory = [{ candidateId: current.candidate.id, itemIds: [9], fingerprintCollisionIds: [] }];
+      }
+      const before = structuredClone({ current, saved });
+      const notifications: { drafts: readonly CommitmentReviewDraft[]; context: CommitmentReviewContext | null }[] = [];
+      api.useQuery.mockReturnValue(query(saved));
+      await render([current], (drafts, context) => { notifications.push({ drafts, context }); }, {
+        candidateBindings: [{ candidateId: current.candidate.id, operation: "attach_evidence", targetEntityId: official.id }],
+        unavailableCandidateIds: scenario === "missing_mapping" ? [current.candidate.id] : [],
+      });
+      expect(host.querySelector('option[value="replace"]')).toBeNull();
+      const controls = Array.from(host.querySelectorAll("select"));
+      expect(controls.length).toBeGreaterThan(0);
+      for (const control of controls) {
+        expect(Array.from(control.options).map(option => option.value)).toEqual(["", "defer"]);
+        await act(async () => {
+          control.value = "defer";
+          control.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      }
+      expect(notifications.at(-1)?.drafts).toEqual([{
+        candidateId: current.candidate.id, candidateVersion: analysisVersion, operation: "defer",
+      }]);
+      await click("预览档案变更");
+      const preview = host.querySelector('[aria-label="累计档案预览"]:not([hidden])');
+      expect(preview?.textContent).toContain("暂无拟变更");
+      expect(preview?.textContent).not.toContain("仅供预览，当前不支持保存此变更。");
+      expect({ current, saved }).toEqual(before);
+      expect(readSource).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["refresh", "snapshot", "material", "analysis", "permissions"] as const)(
+    "clears owner/date preview selections and blocked output after %s changes", async scenario => {
+      const current = row();
+      current.existingItemId = 8;
+      const official = record(8, "accepted", editedContent, "us");
+      official.value = { ...official.value, dueDate: "2027-01-10" };
+      const saved = snapshot([official]);
+      const before = structuredClone({ current, saved });
+      const notifications: { drafts: readonly CommitmentReviewDraft[]; context: CommitmentReviewContext | null }[] = [];
+      const onChange = (drafts: readonly CommitmentReviewDraft[], context: CommitmentReviewContext | null) => { notifications.push({ drafts, context }); };
+      const bindings = [{ candidateId: current.candidate.id, operation: "attach_evidence", targetEntityId: official.id }];
+      api.useQuery.mockReturnValue(query(saved));
+      await render([current], onChange, { candidateBindings: bindings });
+      await click("全部覆盖");
+      await click("预览档案变更");
+      expect(notifications.at(-1)).toEqual({ drafts: [], context: null });
+      expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')).not.toBeNull();
+      let nextRef = refValue;
+      let nextRow = current;
+      if (scenario === "refresh") {
+        await click("刷新承诺档案并重新比对");
+        expect(api.refetch).toHaveBeenCalledOnce();
+      } else {
+        const next = structuredClone(saved);
+        if (scenario === "snapshot") next.archiveSnapshotVersion = "b".repeat(64);
+        if (scenario === "material") {
+          nextRef = { ...refValue, version: 3, summaryId: 36 };
+          Object.assign(next, nextRef);
+          nextRow = { ...current, summaryId: nextRef.summaryId };
+        }
+        if (scenario === "analysis") {
+          next.analysisVersion = analysisVersion + 1;
+          nextRow = { ...current, analysisVersion: next.analysisVersion };
+        }
+        if (scenario === "permissions") next.canWrite = false;
+        api.useQuery.mockReturnValue(query(next));
+        await render([nextRow], onChange, { candidateBindings: bindings, refValue: nextRef });
+      }
+      expect(host.querySelector('[aria-label="累计档案预览"]:not([hidden])')).toBeNull();
+      expect(Array.from(host.querySelectorAll("select")).every(control => control.value === "")).toBe(true);
+      expect(notifications.at(-1)?.drafts).toEqual([]);
+      expect(Array.from(host.querySelectorAll('[role="status"]')).some(status => status.textContent?.includes("当前选择包含仅供预览"))).toBe(false);
+      if (scenario === "permissions") {
+        expect(host.querySelector<HTMLFieldSetElement>('fieldset[aria-label="承诺候选处置"]')?.disabled).toBe(true);
+        expect(notifications.at(-1)?.context).toBeNull();
+        api.useQuery.mockReturnValue(query(saved));
+        await render([current], onChange, { candidateBindings: bindings });
+        expect(decisionControl(`${editedContent} · 承诺方`).value).toBe("");
+        expect(decisionControl(`${editedContent} · 到期日`).value).toBe("");
+        expect(notifications.at(-1)?.drafts).toEqual([]);
+      }
+      expect({ current, saved }).toEqual(before);
+      expect(readSource).not.toHaveBeenCalled();
+    },
+  );
 });

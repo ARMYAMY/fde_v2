@@ -26,3 +26,12 @@ export const reviewCommitmentFixture = {
   commitments: reviewCommitments,
   content: [reviewMarker, ...reviewCommitments.map(item => item.quote)].join("\n"),
 };
+
+export const ownerPreviewFixture = {
+  marker: "material-owner-preview-v1",
+  content: "发送验收清单",
+  dueDate: "2026-12-25",
+  quote: "本轮拟改为我方十二月二十五日发送验收清单，待人工核对。",
+  addition: "准备独立预览材料",
+  additionQuote: "客户另承诺十二月三十日准备独立预览材料。",
+};

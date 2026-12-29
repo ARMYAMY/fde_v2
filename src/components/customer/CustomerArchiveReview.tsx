@@ -150,9 +150,10 @@ function ArchiveReviewRound({ groups, onDecisionsChange }: {
             <p className="text-xs text-muted-foreground">当前选择仅用于预览。</p>
             {changes.length === 0 ? <p className="text-sm">暂无拟变更</p> : (
               <ul className="space-y-3">
-                {changes.map(({ fieldKey, label, before, after, evidence }) => (
+                {changes.map(({ fieldKey, label, before, after, evidence, previewOnly }) => (
                   <li key={fieldKey} className="min-w-0 border-t pt-3">
                     <h5 className={`mb-2 text-sm font-medium ${valueClass}`}>{label}</h5>
+                    {previewOnly && <p className="text-xs text-amber-700">仅供预览，当前不支持保存此变更。</p>}
                     <dl className="grid gap-2 text-sm sm:grid-cols-2">
                       <div className="min-w-0 space-y-1">
                         <dt className="text-xs text-muted-foreground">{evidence ? "正式承诺" : "档案原值"}</dt>
