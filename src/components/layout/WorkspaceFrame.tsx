@@ -70,7 +70,9 @@ export function WorkspaceFrame({
           })}
           {sidebarExtra}
         </nav>
-        {sidebarFooter && <div className="border-t border-zinc-100 px-4 py-3">{sidebarFooter}</div>}
+        {sidebarFooter && <div className="border-t border-zinc-100 px-4 py-3" onClick={event => {
+          if (event.target instanceof Element && event.target.closest("button, a")) setSidebarOpen(false);
+        }}>{sidebarFooter}</div>}
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         {/* 顶部吸顶栏必须完全不透明：曾用 bg-white/90 + backdrop-blur-sm，内容滚动到栏下时会出现一条半透明白雾，
