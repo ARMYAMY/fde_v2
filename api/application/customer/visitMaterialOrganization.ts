@@ -1,5 +1,6 @@
 /** #209, adapted from Leoooolily's fa08230e material-organization use case. */
 import { TRPCError } from "@trpc/server";
+import { assertUnmaskedContactWrite } from "./contactPrivacyProjection";
 import type { AppendVisitMaterialsInput, OrganizeVisitMaterialInput, ReviewMaterialResultInput, VisitMaterialReference, VisitMaterialResultReference, VisitMaterialStatus, VisitMaterialVisit } from "@contracts/visitMaterialOrganization";
 import { VisitSummarySchema } from "@contracts/visitAnalysis";
 import {
@@ -220,6 +221,7 @@ export function reviewMaterialResult(actor: CustomerActor, input: ReviewMaterial
     if (current.result.confirmState === desiredState && JSON.stringify(current.result.summary) === desiredJson) {
       return current.result; // Same final state after a lost response; no new write.
     }
+    assertUnmaskedContactWrite(input.visitId, input.summary, current.result.summary);
     if (current.result.reviewToken !== input.expectedReviewToken) {
       throw new TRPCError({ code: "CONFLICT", message: "核对结果已由其他操作修改，请重新读取后再提交" });
     }

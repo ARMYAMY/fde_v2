@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { REQUIREMENT_STAGES } from "@contracts/requirementStage";
 import * as schema from "@db/schema";
 import { migrateQuoteAgent } from "@db/quote-agent-schema";
+import { projectQueryNames } from "../support/projectMcpQueries";
 import { createApp } from "../../api/app";
 import { env } from "../../api/lib/env";
 import { getDb, getSqliteClient } from "../../api/queries/connection";
@@ -30,12 +31,7 @@ vi.mock("../../api/queries/connection", async importOriginal => {
   return { ...actual, getDb: () => db, getSqliteClient: () => sqlite };
 });
 
-// Keep #403's real allowlist. Only add #397 at the test registration point.
-vi.mock("../../api/application/mcp/projectTools", async importOriginal => {
-  const { projectTools } = await importOriginal<typeof import("../../api/application/mcp/projectTools")>();
-  const { projectMcpPlanTools } = await import("../../api/application/project/mcp/planQueries");
-  return { projectTools: [...projectTools, ...projectMcpPlanTools] };
-});
+vi.mock("../../api/application/mcp/projectTools", () => import("../support/projectMcpQueries"));
 
 const app = createApp();
 const db = getDb();
@@ -122,8 +118,7 @@ describe("project plan tools over MCP", () => {
   it("discovers strict project:read tools alongside #383, rejects wrong scopes, identity injection and disabled features", async () => {
     const { token, reader, projectId } = fixture();
     const visible = await discover(token);
-    const original = ["list_projects", "get_project", "list_project_tasks"];
-    expect(visible.map(t => t.name).sort()).toEqual([...original, ...tools].sort());
+    expect(visible.map(t => t.name)).toEqual(projectQueryNames);
     const quote = issueAgentToken(reader.id, "quote", ["quote"]);
     const quoteNames = (await discover(quote.token)).map(t => t.name);
     expect(quoteNames).toContain("list_quote_baselines");

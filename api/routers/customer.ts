@@ -29,6 +29,7 @@ import { PENDING_VISIT_MATERIALS, saveVisitMaterialsInput } from "@contracts/vis
 import { getVisitMaterials, saveVisitMaterials } from "../services/visitMaterials";
 
 import { listReadableVisits, readVisitBySlug, readVisitsByName, requireVisitRead } from "../application/customer/masterRead";
+import { assertUnmaskedContactWrite, projectVisitContacts } from "../application/customer/contactPrivacyProjection";
 
 export const customerRouter = createRouter({
   saveVisitMaterials: protectedQuery
@@ -111,7 +112,7 @@ export const customerRouter = createRouter({
         .from(customerStageHistory)
         .where(eq(customerStageHistory.customerId, input.customerId))
         .orderBy(customerStageHistory.changedAt);
-      return history;
+      return projectVisitContacts(input.customerId, history);
     }),
 
   // ── Update customer ─────────────────────────────
@@ -136,6 +137,7 @@ export const customerRouter = createRouter({
         throw new Error("客户不存在");
       }
       requireCustomerWrite(db, ctx.user, found[0].id);
+      assertUnmaskedContactWrite(found[0].id, updates);
       if (updates.name !== undefined && found[0].groupId == null) {
         requireAssignedOwner(db, ctx.user, null, updates.name);
       }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createRouter, protectedQuery } from "../middleware";
 import { getDb } from "../queries/connection";
+import { assertUnmaskedChildWrite, createContactPrivacyProjection } from "../application/customer/contactPrivacyProjection";
 import {
   aiOpportunities,
   talkTracks,
@@ -52,7 +53,8 @@ export const aggregateRouter = createRouter({
       .innerJoin(customers, eq(aiOpportunities.customerId, customers.id))
       .orderBy(aiOpportunities.priority);
     const canEditVisit = customerWriteFlags(ctx.user);
-    return results.map(({ creatorId, groupId, ...row }) => ({
+    const privacy = createContactPrivacyProjection();
+    return results.map(({ creatorId, groupId, ...row }) => privacy.forVisit(row.customerId, {
       ...row,
       canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
@@ -106,6 +108,7 @@ export const aggregateRouter = createRouter({
       if (updates.difficulty !== undefined) updateData.difficulty = updates.difficulty;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
       requireCustomerChildWrite(db, ctx.user, aiOpportunities, id);
+      assertUnmaskedChildWrite("aiOpportunities", id, updateData);
       db.update(aiOpportunities).set(updateData).where(eq(aiOpportunities.id, id)).run();
       return { success: true };
     })),
@@ -138,7 +141,8 @@ export const aggregateRouter = createRouter({
       .innerJoin(customers, eq(talkTracks.customerId, customers.id))
       .orderBy(talkTracks.id);
     const canEditVisit = customerWriteFlags(ctx.user);
-    return results.map(({ creatorId, groupId, ...row }) => ({
+    const privacy = createContactPrivacyProjection();
+    return results.map(({ creatorId, groupId, ...row }) => privacy.forVisit(row.customerId, {
       ...row,
       canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
@@ -188,6 +192,7 @@ export const aggregateRouter = createRouter({
       if (updates.intent !== undefined) updateData.intent = updates.intent;
       if (updates.risk !== undefined) updateData.risk = updates.risk;
       requireCustomerChildWrite(db, ctx.user, talkTracks, id);
+      assertUnmaskedChildWrite("talkTracks", id, updateData);
       db.update(talkTracks).set(updateData).where(eq(talkTracks.id, id)).run();
       return { success: true };
     })),
@@ -219,7 +224,8 @@ export const aggregateRouter = createRouter({
       .innerJoin(customers, eq(faqItems.customerId, customers.id))
       .orderBy(faqItems.id);
     const canEditVisit = customerWriteFlags(ctx.user);
-    return results.map(({ creatorId, groupId, ...row }) => ({
+    const privacy = createContactPrivacyProjection();
+    return results.map(({ creatorId, groupId, ...row }) => privacy.forVisit(row.customerId, {
       ...row,
       canWrite: canEditVisit(groupId, row.customerName, creatorId),
     }));
@@ -266,6 +272,7 @@ export const aggregateRouter = createRouter({
       if (updates.needsInternalConfirmation !== undefined)
         updateData.needsInternalConfirmation = updates.needsInternalConfirmation ? 1 : 0;
       requireCustomerChildWrite(db, ctx.user, faqItems, id);
+      assertUnmaskedChildWrite("faqItems", id, updateData);
       db.update(faqItems).set(updateData).where(eq(faqItems.id, id)).run();
       return { success: true };
     })),
@@ -403,6 +410,7 @@ export const aggregateRouter = createRouter({
       }
 
       // Build result: one entry per customer (project = customer)
+      const privacy = createContactPrivacyProjection();
       const results = allCustomers.map(c => {
         const stage = c.stageId ? stageMap.get(c.stageId) : null;
         const wp = progressMap.get(c.id) || null;
@@ -439,7 +447,7 @@ export const aggregateRouter = createRouter({
         candidates.sort((a, b) => b.ts - a.ts);
         const lastActivity = candidates[0] || null;
 
-        return {
+        return privacy.forVisit(c.id, {
           customerId: c.id,
           customerGroupId: c.customerGroupId,
           canWrite: canEditVisit(c.customerGroupId, c.name, c.userId),
@@ -476,7 +484,7 @@ export const aggregateRouter = createRouter({
           } : null,
           milestoneCount: ms.length,
           riskCount: rs.length,
-        };
+        });
       });
 
       return { weekStart, projects: results };
@@ -603,8 +611,9 @@ export const aggregateRouter = createRouter({
         .where(sql`${openQuestions.question} LIKE ${pattern}`)
         .limit(LIMIT);
 
+      const privacy = createContactPrivacyProjection();
       const results = [
-        ...matchedCustomers.map(c => ({
+        ...matchedCustomers.map(c => privacy.forVisit(c.id, c)).map(c => ({
           type: 'customer' as const,
           title: c.name,
           content: c.summary || '',
@@ -612,7 +621,7 @@ export const aggregateRouter = createRouter({
           customerName: c.name,
           extra: c.industry || '',
         })),
-        ...matchedScenarios.map(s => ({
+        ...matchedScenarios.map(s => privacy.forVisit(s.customerId, s)).map(s => ({
           type: 'scenario' as const,
           title: s.scenario,
           content: s.value || '',
@@ -620,7 +629,7 @@ export const aggregateRouter = createRouter({
           customerName: s.customerName,
           extra: '',
         })),
-        ...matchedFaq.map(f => ({
+        ...matchedFaq.map(f => privacy.forVisit(f.customerId, f)).map(f => ({
           type: 'faq' as const,
           title: f.question,
           content: f.answer,
@@ -628,7 +637,7 @@ export const aggregateRouter = createRouter({
           customerName: f.customerName,
           extra: '',
         })),
-        ...matchedTalkTracks.map(t => ({
+        ...matchedTalkTracks.map(t => privacy.forVisit(t.customerId, t)).map(t => ({
           type: 'talk_track' as const,
           title: t.scene || '话术',
           content: t.script,
@@ -636,7 +645,7 @@ export const aggregateRouter = createRouter({
           customerName: t.customerName,
           extra: '',
         })),
-        ...matchedRisks.map(r => ({
+        ...matchedRisks.map(r => privacy.forVisit(r.customerId, r)).map(r => ({
           type: 'risk' as const,
           title: r.risk,
           content: '',
@@ -644,7 +653,7 @@ export const aggregateRouter = createRouter({
           customerName: r.customerName,
           extra: r.level === 'high' ? '高风险' : r.level === 'medium' ? '中风险' : r.level === 'low' ? '低风险' : '',
         })),
-        ...matchedPains.map(p => ({
+        ...matchedPains.map(p => privacy.forVisit(p.customerId, p)).map(p => ({
           type: 'pain_point' as const,
           title: p.pain,
           content: p.impact || '',
@@ -652,7 +661,7 @@ export const aggregateRouter = createRouter({
           customerName: p.customerName,
           extra: '',
         })),
-        ...matchedStakeholders.map(s => ({
+        ...matchedStakeholders.map(s => privacy.forVisit(s.customerId, s)).map(s => ({
           type: 'evidence' as const,
           title: s.speaker ? `${s.speaker}（${s.role}）` : s.role,
           content: s.evidenceQuote || '',
@@ -660,7 +669,7 @@ export const aggregateRouter = createRouter({
           customerName: s.customerName,
           extra: '',
         })),
-        ...matchedQuestions.map(qq => ({
+        ...matchedQuestions.map(qq => privacy.forVisit(qq.customerId, qq)).map(qq => ({
           type: 'faq' as const,
           title: qq.question,
           content: '',
