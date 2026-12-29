@@ -49,6 +49,7 @@ import { QuotePageHeader } from "@/components/quote/QuotePageHeader";
 import { cn } from "@/lib/utils";
 
 interface UserRow {
+  passwordRoute?: "local" | "github" | "activate" | "unavailable";
   id: number;
   username: string;
   displayName: string | null;
@@ -337,6 +338,7 @@ export default function UserAdmin() {
   const [tab, setTab] = useState<TabKey>("all");
   const [search, setSearch] = useState("");
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
+  const [identityChecked, setIdentityChecked] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [realNameTarget, setRealNameTarget] = useState<UserRow | null>(null);
   const [realNameInput, setRealNameInput] = useState("");
@@ -534,6 +536,7 @@ export default function UserAdmin() {
   };
 
   const openReset = (user: UserRow) => {
+    setIdentityChecked(false);
     setResetTarget(user);
     setNewPassword("");
   };
@@ -782,7 +785,8 @@ export default function UserAdmin() {
                                   )}
                                 </p>
                                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-400">
-                                  <span className="truncate">@{user.username}</span>
+                                  <span className="whitespace-pre-wrap break-all">@{user.username}</span>
+                                  <span className="shrink-0">账号 ID {user.id}</span>
                                   {user.displayName && user.displayName !== user.realName && (
                                     <span className="truncate text-zinc-500">· 昵称: {user.displayName}</span>
                                   )}
@@ -873,6 +877,10 @@ export default function UserAdmin() {
                         <footer className="mt-auto flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
                           {user.role === "admin" && user.id !== me?.id ? (
                             <span className="text-[11px] text-zinc-400">管理员自主管理</span>
+                          ) : user.passwordRoute === "github" ? (
+                            <span className="text-xs text-zinc-500">请本人在 GitHub 找回密码</span>
+                          ) : user.status !== "approved" || !user.passwordRoute || user.passwordRoute === "unavailable" ? (
+                            <span className="text-xs text-zinc-500">暂不可重置本地密码</span>
                           ) : (
                             <button
                               type="button"
@@ -880,7 +888,7 @@ export default function UserAdmin() {
                               disabled={busy}
                               className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-600 shadow-xs transition-colors hover:border-red-200 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                              <KeyRound className="size-3.5" aria-hidden />重置密码
+                              <KeyRound className="size-3.5" aria-hidden />{user.passwordRoute === "activate" ? "开通本地密码" : "重置密码"}
                             </button>
                           )}
                           <RowActionMenu
@@ -1258,10 +1266,16 @@ export default function UserAdmin() {
               重置密码
             </DialogTitle>
             <DialogDescription className="text-[12px] leading-5 text-zinc-500 sm:pl-[38px]">
-              为「{resetTarget ? userLabel(resetTarget) : ""}」设置临时密码，对方下次登录时必须先修改。
+              请核对账号 ID <strong>{resetTarget?.id}</strong> 和用户名「<bdi className="whitespace-pre-wrap break-all font-mono">{resetTarget?.username}</bdi>」。
+              {resetTarget?.realName && <span className="break-all">实名为「{resetTarget.realName}」。</span>}
+              设置临时密码后旧会话和个人令牌将失效，下次登录必须改密。此操作不改变外部账号密码。
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
+            <label className="flex items-center gap-2 text-xs text-zinc-700">
+              <input type="checkbox" checked={identityChecked} onChange={e => setIdentityChecked(e.target.checked)} />
+              已独立核实本人身份，将通过私密渠道交付临时密码
+            </label>
             <label htmlFor="user-admin-new-password" className="text-[11px] font-medium text-zinc-500">临时密码</label>
             <input
               id="user-admin-new-password"
@@ -1282,7 +1296,7 @@ export default function UserAdmin() {
             <Button
               className="w-full sm:w-auto"
               onClick={() => { if (resetTarget) resetPwMut.mutate({ id: resetTarget.id, newPassword }); }}
-              disabled={resetDisabled || !resetTarget}
+              disabled={resetDisabled || !resetTarget || !identityChecked}
             >
               {resetPwMut.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
               确认重置

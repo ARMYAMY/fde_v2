@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { passwordProblem, PASSWORD_HINT } from '@contracts/passwordPolicy';
 import { useAuth } from '@/hooks/useAuth';
+import { PasswordHelp } from './PasswordHelp';
 
 export default function Login() {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -33,6 +34,7 @@ export default function Login() {
   const location = useLocation();
   const [validation, setValidation] = useState('');
   const [githubLoading, setGithubLoading] = useState(false);
+  const [recovering, setRecovering] = useState(false);
 
   const handleGithubLogin = async () => {
     setValidation('');
@@ -188,6 +190,11 @@ export default function Login() {
                 <p className="mt-1 text-xs text-zinc-500">客户培训交付作战台 · 企业级智能中枢</p>
               </div>
 
+              {recovering ? <PasswordHelp initialName={username} onBack={name => {
+                setUsername(name);
+                setRecovering(false);
+                requestAnimationFrame(() => document.getElementById(name ? 'auth-password' : 'auth-username')?.focus());
+              }} /> : <>
               {/* Mode Toggle (Segmented Control) */}
               <div
                 role="tablist"
@@ -317,6 +324,11 @@ export default function Login() {
                     <label htmlFor="auth-password" className="block text-xs font-medium text-zinc-700">
                       密码
                     </label>
+                    {mode === 'login' && <button type="button" disabled={isLoading || githubLoading}
+                      className="text-xs font-medium text-red-700 hover:underline"
+                      onClick={() => { setPassword(''); setShowPassword(false); setValidation(''); setRecovering(true); }}>
+                      忘记密码？
+                    </button>}
                   </div>
                   <div className="relative rounded-lg group">
                     <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
@@ -405,6 +417,7 @@ export default function Login() {
                 </button>
               </form>
 
+              </>}
               {/* Card Footer Security Text */}
               <div className="mt-5 pt-4 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-400">
                 <span className="flex items-center gap-1">
