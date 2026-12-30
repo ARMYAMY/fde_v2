@@ -6,12 +6,15 @@ import {
   database,
   writeMemoryChange,
 } from "../../../api/services/projectMemoryAccess";
-import { createRiskAccessReader } from "./riskAccessRepository";
-import { prepareRiskPeople, prepareRiskOwnerChange } from "./riskPeople";
+import { countProjectRisks } from "./riskQueries";
+import { createRiskPeopleOperations, prepareRiskPeople, prepareRiskOwnerChange } from "./riskPeople";
 
 export function createRiskEditingStore(tx: AppTransaction) {
+  const { access, eligible, collaboratorIds, replaceCollaborators } = createRiskPeopleOperations(tx);
   return {
-    access: createRiskAccessReader(tx),
+    access,
+    people: { eligible, collaboratorIds, replaceCollaborators },
+    counts: (projectId: number) => countProjectRisks(projectId, tx),
     validateOwner: (projectId: number, ownerUserId: number | null) =>
       prepareRiskPeople(tx, projectId, ownerUserId, []),
     changeOwner: (projectId: number, riskId: number, ownerUserId: number | null, actorId: number) =>

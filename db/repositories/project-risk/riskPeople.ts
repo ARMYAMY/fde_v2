@@ -1,13 +1,13 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, isNull, notInArray } from "drizzle-orm";
 import { projectMembers, projectRisks, projectRiskCollaborators, users } from "../../schema";
 import type { AppDatabase, AppTransaction } from "../../../api/queries/connection";
-import { database, writeMemoryChange } from "../../../api/services/projectMemoryAccess";
+import { database } from "../../../api/services/projectMemoryAccess";
 import { evaluateRiskPeople } from "../../../domain/project/riskPeople";
 import type { RiskPeople } from "../../../domain/project/riskPeople";
 import { createRiskAccessReader } from "./riskAccessRepository";
 
-export function readRiskCollaborators(db: AppDatabase | AppTransaction, projectId: number) {
+export function readRiskCollaborators(db: AppDatabase | AppTransaction, projectId: number, riskId?: number) {
   // Preserve assignment provenance; only the parent decides whether it is current work.
   return db.select({ riskId: projectRisks.id, userId: users.id,
     username: users.username, displayName: users.displayName })
@@ -15,7 +15,8 @@ export function readRiskCollaborators(db: AppDatabase | AppTransaction, projectI
     .innerJoin(projectRisks, and(eq(projectRisks.id, projectRiskCollaborators.riskId),
       eq(projectRisks.projectId, projectRiskCollaborators.projectId)))
     .innerJoin(users, eq(users.id, projectRiskCollaborators.userId))
-    .where(and(eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt)))
+    .where(and(eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt),
+      riskId === undefined ? undefined : eq(projectRisks.id, riskId)))
     .orderBy(projectRisks.id, users.id).all();
 }
 
@@ -62,27 +63,18 @@ export function prepareRiskOwnerChange(tx: AppTransaction, projectId: number, ri
   return { before: previous, after: next };
 }
 
-function createRiskPeopleOperations(tx: AppTransaction) {
+export function createRiskPeopleOperations(tx: AppTransaction) {
   return {
     access: createRiskAccessReader(tx),
     eligible: (projectId: number) => eligibleRiskPeople(tx, projectId),
     collaborators: (projectId: number) => readRiskCollaborators(tx, projectId),
+    collaboratorIds: (projectId: number, riskId: number) => readRiskCollaborators(tx, projectId, riskId).map(p => p.userId),
     listRisks: (projectId: number) => tx.select({ riskId: projectRisks.id, version: projectRisks.version,
       ownerUserId: projectRisks.ownerUserId, username: users.username, displayName: users.displayName })
       .from(projectRisks).leftJoin(users, eq(users.id, projectRisks.ownerUserId))
       .where(and(eq(projectRisks.projectId, projectId), isNull(projectRisks.deletedAt))).all(),
-    updateOwner: (riskId: number, expectedVersion: number, ownerUserId: number | null) =>
-      tx.update(projectRisks).set({ ownerUserId, version: sql`${projectRisks.version} + 1`, updatedAt: new Date() })
-        .where(and(eq(projectRisks.id, riskId), eq(projectRisks.version, expectedVersion), isNull(projectRisks.deletedAt))).run().changes === 1,
     replaceCollaborators: (projectId: number, riskId: number, ids: number[], actorId: number) =>
       replaceRiskCollaborators(tx, projectId, riskId, ids, actorId),
-    recordChange: (project: Parameters<typeof writeMemoryChange>[1]["project"],
-      risk: Pick<typeof projectRisks.$inferSelect, "id" | "code" | "version">,
-      actorId: number, previous: RiskPeople, next: RiskPeople) =>
-      writeMemoryChange(tx, { project, actorId, entityType: "risk", entityId: risk.id,
-        action: "risk.people_changed", eventType: "project_state", importance: "detail",
-        title: `更新风险人员：${risk.code}`, uniqueKey: `project-risk:${risk.id}:people:v${risk.version + 1}`,
-        beforeJson: previous, afterJson: next }),
   };
 }
 
@@ -91,8 +83,4 @@ type RiskPeopleOperations = ReturnType<typeof createRiskPeopleOperations>;
 export function readRiskPeople<T>(read: (operations: Pick<RiskPeopleOperations,
   "access" | "eligible" | "collaborators" | "listRisks">) => T): T {
   return database().transaction(tx => read(createRiskPeopleOperations(tx)));
-}
-
-export function writeRiskPeople<T>(write: (operations: Omit<RiskPeopleOperations, "listRisks">) => T): T {
-  return database().transaction(tx => write(createRiskPeopleOperations(tx)), { behavior: "immediate" });
 }
