@@ -1,5 +1,5 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { sourceDocuments, projects, users } from "../../schema";
+import { sourceDocuments, projects, users, projectEvents } from "../../schema";
 import { getDb, type AppTransaction } from "../../../api/queries/connection";
 import { projectScope } from "../../../api/repositories/accessScope";
 import { getCatalogMember } from "./catalogRepository";
@@ -8,10 +8,24 @@ import type { ProjectActor } from "../../../domain/project/access";
 export type MetadataPatch = Partial<Pick<typeof sourceDocuments.$inferInsert, "title" | "materialStage" | "summary" | "occurredAt">>;
 function operations(tx: AppTransaction) {
   return {
-    account: (id: number) => tx.select().from(users).where(eq(users.id,id)).get(),
+    account: (id: number) => tx.select({
+      id: users.id, status: users.status, role: users.role, mustChangePassword: users.mustChangePassword,
+    }).from(users).where(eq(users.id,id)).get(),
     project: (actor: ProjectActor, id: number) => tx.select().from(projects).where(and(eq(projects.id,id),projectScope(actor))).get(),
     member: (projectId: number, userId: number) => getCatalogMember(tx,projectId,userId),
-    source: (id: number) => tx.select().from(sourceDocuments).where(eq(sourceDocuments.id,id)).get(),
+    source: (id: number, projectId?: number) => tx.select().from(sourceDocuments).where(and(
+      eq(sourceDocuments.id, id),
+      projectId === undefined ? undefined : eq(sourceDocuments.projectId, projectId)
+    )).get(),
+    metadataReceipt: (key: string) => tx.select({
+      projectId: projectEvents.projectId, actorId: projectEvents.createdBy,
+      targetId: projectEvents.targetId, action: projectEvents.actionType, data: projectEvents.metadataJson,
+    }).from(projectEvents).where(eq(projectEvents.uniqueKey, key)).get(),
+    activeNames: (projectId: number) => tx.select({
+      id: sourceDocuments.id, title: sourceDocuments.title, originalFileName: sourceDocuments.originalFileName,
+    }).from(sourceDocuments).where(and(
+      eq(sourceDocuments.projectId, projectId), isNull(sourceDocuments.archivedAt)
+    )).all(),
     list: (projectId: number, archived = false) => tx.select().from(sourceDocuments).where(and(
       eq(sourceDocuments.projectId,projectId),
       archived ? sql`coalesce((
