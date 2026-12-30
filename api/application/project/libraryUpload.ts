@@ -1,5 +1,5 @@
 import { normalizeLibraryName } from "../../../domain/project/libraryMetadata";
-import { beginLibraryOperation, failLibraryOperation, verifySavedUpload } from "./libraryUploadOperation";
+import { beginLibraryOperation, failLibraryOperation, verifySavedUpload, type LibraryUploadGuard } from "./libraryUploadOperation";
 import { createHash, randomUUID } from "node:crypto";
 import { storeLibraryOriginal } from "../../core/project/storeLibraryOriginal";
 import path from "node:path";
@@ -16,7 +16,8 @@ import {
 export async function saveLibraryUpload(
   actor: ProjectActor,
   form: FormData,
-  root: string
+  root: string,
+  guard?: LibraryUploadGuard
 ) {
   const file = form.get("file");
   const projectId = Number(form.get("projectId"));
@@ -70,16 +71,19 @@ export async function saveLibraryUpload(
   try { title = normalizeLibraryName(title, file.name); }
   catch (error) { throw new TRPCError({ code: "BAD_REQUEST", message: (error as Error).message }); }
   const fileSha256 = createHash("sha256").update(bytes).digest("hex");
-  // Version is a concurrency precondition, not the identity of the selected material.
-  const fingerprint = createHash("sha256").update(JSON.stringify([
+  if (guard && (bytes.length !== file.size || fileSha256 !== guard.sha256))
+    throw new TRPCError({ code: "BAD_REQUEST", message: "原件与上传声明不一致" });
+  // Web retries allow a refreshed version. A controlled delivery binds the whole original intent.
+  const fingerprint = guard?.fingerprint ?? createHash("sha256").update(JSON.stringify([
     projectId, title, occurredAt.toISOString(), stage, replaces,
     String(form.get("summary") || "").trim(), file.name, file.size, fileSha256,
   ])).digest("hex");
-  const operation = beginLibraryOperation(actor, projectId, operationId, fingerprint);
+  const operation = beginLibraryOperation(actor, projectId, operationId, fingerprint, guard?.revalidate);
   async function confirmDuplicate(original: NonNullable<typeof operation.replay>) {
-    const { item, projectVersion } = await verifySavedUpload(actor, projectId, operationId, root,
-      { token: operation.token, fingerprint }, original, fileSha256);
-    return { item, duplicate: true, operationId, projectVersion };
+    const { item, projectVersion, receipt } = await verifySavedUpload(actor, projectId, operationId, root,
+      { token: operation.token, fingerprint }, original, fileSha256, guard?.revalidate);
+    // For MCP, duplicate describes the original outcome, even when its response was lost.
+    return { item, duplicate: guard ? receipt.duplicate === true : true, operationId, projectVersion };
   }
   if (operation.replay) return confirmDuplicate(operation.replay);
   try {
@@ -107,7 +111,8 @@ export async function saveLibraryUpload(
           version,
           key,
           operationId,
-          operation
+          operation,
+          guard?.revalidate
         )
     );
     return result.duplicate ? await confirmDuplicate(result.item) : result;

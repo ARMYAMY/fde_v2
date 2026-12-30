@@ -31,16 +31,19 @@ export type UploadRow = Pick<
   | "replacesSourceDocumentId"
 >;
 
+type Revalidate = (account: { role: string; mustChangePassword: boolean }) => true;
+
 export function registerOriginal(
   actor: ProjectActor,
   row: UploadRow,
   expectedVersion: number,
   storageKey: string,
   operationId: string,
-  receipt?: { key: string; token: string }
+  receipt?: { key: string; token: string },
+  revalidate?: Revalidate
 ) {
   return database().transaction(
-    tx => registerOriginalIn(tx, actor, row, expectedVersion, storageKey, operationId, receipt),
+    tx => registerOriginalIn(tx, actor, row, expectedVersion, storageKey, operationId, receipt, revalidate),
     { behavior: "immediate" }
   );
 }
@@ -53,11 +56,13 @@ export function registerOriginalIn(
   expectedVersion: number,
   storageKey: string,
   operationId: string,
-  receipt?: { key: string; token: string }
+  receipt?: { key: string; token: string },
+  revalidate?: Revalidate
 ) {
   const user = tx.select().from(users).where(eq(users.id, actor.id)).get();
   if (user?.status !== "approved")
     throw new TRPCError({ code: "FORBIDDEN" });
+  revalidate?.({ role: user.role, mustChangePassword: user.mustChangePassword });
   const project = tx
     .select()
     .from(projects)
