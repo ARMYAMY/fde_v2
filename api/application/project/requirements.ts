@@ -6,6 +6,7 @@ import {
 import { canEditProject, canManageProject, type ProjectActor } from "../../../domain/project/access";
 import { needsRequirementReason } from "../../../domain/project/manualRequirements";
 import { activityBatchKey, requireProjectAccess } from "../../services/projectMemoryAccess";
+import { prepareRequirementOperation, type RequirementOperation } from "./requirementOperation";
 
 type Fields = Pick<Requirement, "title" | "priority"> &
   Partial<Pick<Requirement, "customerStatement" | "businessValue" | "ownerUserId">>;
@@ -60,15 +61,23 @@ function checkVersion(actual: number, expected: number) {
 
 export function createManualRequirement(
   actorId: number,
-  input: Fields & { projectId: number; expectedProjectVersion: number; activityId?: string }
+  input: Fields & {
+    projectId: number; expectedProjectVersion: number; activityId?: string; stage?: Requirement["stage"];
+  },
+  operationId?: string
 ) {
   return writeRequirements(store => {
     const { project } = requireRequirementEditor(store, actorId, input.projectId);
+    const operation = operationId === undefined ? undefined :
+      prepareRequirementOperation(store, actorId, { projectId: project.id, operationId }, input);
+    const replay = operation?.replay();
+    if (replay) return replay;
     checkVersion(project.version, input.expectedProjectVersion);
     const now = new Date();
     const created = store.create({
       projectId: project.id,
       title: input.title,
+      stage: input.stage,
       customerStatement: input.customerStatement ?? null,
       businessValue: input.businessValue ?? null,
       priority: input.priority,
@@ -79,7 +88,8 @@ export function createManualRequirement(
       createdAt: now,
       confirmedAt: now,
     });
-    store.record({
+    const record = operation?.record ?? store.record;
+    record({
       project, actorId,
       entityType: "requirement",
       entityId: created.id,
@@ -92,7 +102,10 @@ export function createManualRequirement(
       metadata: { origin: "manual", status: created.status },
       afterJson: { ...snapshot(created), origin: "manual", confirmedBy: actorId, confirmedAt: now },
     });
-    return { ...created, duplicateCodes: store.duplicates(created) };
+    return {
+      ...created, duplicateCodes: store.duplicates(created),
+      ...(operation && { replayed: false, projectVersion: operation.projectVersion }),
+    };
   });
 }
 
@@ -101,21 +114,33 @@ export function updateRequirement(
   input: Partial<Fields> & {
     requirementId: number; expectedVersion: number; expectedProjectVersion: number;
     stage?: Requirement["stage"]; changeReason?: string;
-  }
+  },
+  request?: RequirementOperation
 ) {
   const { requirementId, expectedVersion, expectedProjectVersion, changeReason, ...changes } = input;
   return writeRequirements(store => {
-    const row = store.find(requirementId);
+    // Only the MCP caller supplies a project. Never pass this binding or the
+    // operation ID to the field patch or infer a different project from the ID.
+    const access = request && requireRequirementEditor(store, actorId, request.projectId);
+    const row = store.find(requirementId, request?.projectId);
     if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "需求不存在" });
     const current = row.requirement;
-    const { actor, project } = requireRequirementEditor(store, actorId, current.projectId);
+    const { actor, project } = access ?? requireRequirementEditor(store, actorId, current.projectId);
     if (needsRequirementReason({ status: current.status, isManual: row.isManual }, changes)) {
       if (!canManageProject(actor, project))
         throw new TRPCError({ code: "FORBIDDEN", message: "只有项目负责人或管理员可以确认正式内容" });
       if (!changeReason?.trim())
         throw new TRPCError({ code: "BAD_REQUEST", message: "修改已确认需求必须填写变更原因" });
     }
+    const operation = request && prepareRequirementOperation(store, actorId, request, input);
+    const replay = operation?.replay();
+    if (replay) return replay;
     checkVersion(project.version, expectedProjectVersion);
+    if (operation && current.version === expectedVersion &&
+        (changes.title === undefined || changes.title === current.title) &&
+        (changes.stage === undefined || changes.stage === current.stage)) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "需求名称和阶段均未改变" });
+    }
     const after = store.update(requirementId, expectedVersion, changes);
     if (!after)
       throw new TRPCError({ code: "CONFLICT", message: "需求已被其他人更新" });
@@ -126,7 +151,8 @@ export function updateRequirement(
         requirementId, revision: after.version, beforeJson, afterJson,
         changeReason: changeReason ?? "", changedBy: actorId,
       });
-    store.record({
+    const record = operation?.record ?? store.record;
+    record({
       project, actorId,
       entityType: "requirement", entityId: requirementId,
       action: "requirement.updated", eventType: "requirement",
@@ -135,6 +161,9 @@ export function updateRequirement(
       uniqueKey: `requirement:${requirementId}:v${after.version}`,
       beforeJson, afterJson,
     });
-    return { ...after, duplicateCodes: changes.title === undefined ? [] : store.duplicates(after) };
+    return {
+      ...after, duplicateCodes: changes.title === undefined ? [] : store.duplicates(after),
+      ...(operation && { replayed: false, projectVersion: operation.projectVersion }),
+    };
   });
 }
