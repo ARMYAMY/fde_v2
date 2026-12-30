@@ -190,7 +190,8 @@ export default function Login() {
                 <p className="mt-1 text-xs text-zinc-500">客户培训交付作战台 · 企业级智能中枢</p>
               </div>
 
-              {recovering ? <PasswordHelp initialName={username} onBack={name => {
+              {recovering ? <PasswordHelp initialName={username} onBack={(name, changed) => {
+                if (changed) navigate('/login', { replace: true, state: { passwordChanged: true } });
                 setUsername(name);
                 setRecovering(false);
                 requestAnimationFrame(() => document.getElementById(name ? 'auth-password' : 'auth-username')?.focus());
@@ -372,7 +373,7 @@ export default function Login() {
                 )}
 
                 {/* Error / Validation Banner */}
-                {(error || validation) && (
+                {(validation || (error && !location.state?.passwordChanged)) && (
                   <div role="alert" className="p-3 bg-red-50 rounded-lg border border-red-200 flex items-start gap-2.5 text-xs text-red-700">
                     <AlertCircle className="w-4 h-4 text-[#ed1c24] mt-0.5 shrink-0" />
                     <span className="leading-5">{validation || error}</span>
