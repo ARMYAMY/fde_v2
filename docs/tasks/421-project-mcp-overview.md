@@ -1,6 +1,6 @@
 # 项目 MCP 阶段、状态、总览和关键事项
 
-[Issue #421](https://github.com/ARMYAMY/fde_v2/issues/421) 由 Lxyand1 负责。本轮经用户授权提前隔离开发。开工核对时尚无评分评论，[#367 的公共接口协调](https://github.com/ARMYAMY/fde_v2/issues/367#issuecomment-8180201224)及两名授权成员的查询验收尚待完成。本文先在本地记录，未发布或注册工具。
+[Issue #421](https://github.com/ARMYAMY/fde_v2/issues/421) 由 Lxyand1 负责。本轮经用户授权提前隔离开发。开工核对时尚无评分评论，[#367 的公共接口协调](https://github.com/ARMYAMY/fde_v2/issues/367#issuecomment-8180201224)及两名授权成员的查询验收尚待完成。初版在本地登记。后续授权仅增加草稿 PR 和隔离 CI 送测，未开放写入或注册工具。
 
 - 分支 `codex/lxyand1-421-mcp-overview`，独立工作树从 `origin/dev-architecture` 的 `73934d739239b74e780f918eef45c358c0ee098c` 建立，包含 [#426](https://github.com/ARMYAMY/fde_v2/pull/426) 的十二项只读注册。
 - 首先纳入工作台 1 的原始共享提交 `48e79d049109525d156a5e9d42439348c3684b4d`。其中 `api/application/project/mcp/writeTool.ts` 和 `tests/unit/projectMcpWriteTool.test.ts` 由工作台 1 维护。#422、#423、#424 独立开发。最终聚合、项目版本和阶段字典查询的协调归工作台 1。
@@ -30,6 +30,6 @@
 
 ## 验证及回退
 
-[专项测试](../../tests/integration/projectMcpOverviewWrites.test.ts) 以合成 SQLite 数据覆盖权限边界、账号状态、工作台跨成员回读、阶段切换、部分更新、版本竞争、重试、删除后重放和末端失败回滚。仅做本地静态核查。类型、业务用例、覆盖率和构建待 GitHub 隔离 CI，真实 MCP 发现、同令牌撤销及双账号联验待公共层确认。本轮没有推送、PR、合并到开发分支或部署。
+[专项测试](../../tests/integration/projectMcpOverviewWrites.test.ts) 以合成 SQLite 数据覆盖权限边界、账号状态、工作台跨成员回读、阶段切换、部分更新、版本竞争、重试、删除后重放和末端失败回滚。本地仅做静态核查。类型、业务用例、覆盖率和构建以草稿 PR 中对应版本的 GitHub 隔离 CI 记录为准。真实 MCP 发现、同令牌撤销及双账号联验待公共层确认。未授权合并到开发分支或部署。
 
 现阶段保持未注册即可阻止外部调用。后续若需回退，通过常规反向提交撤销本单的业务改动，保留其他分支依赖的共享封装、已保存的业务数据和历史审计，无数据库回退脚本。
