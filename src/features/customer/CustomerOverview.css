@@ -137,6 +137,40 @@
   min-inline-size: 0;
 }
 
+.customer-overview__fact,
+.customer-overview__editor,
+.customer-overview__profile {
+  margin-block-start: 12px;
+  min-inline-size: 0;
+}
+
+.customer-overview__fact-value {
+  white-space: pre-wrap;
+}
+
+.customer-overview__profile h3 {
+  margin: 0;
+  color: var(--overview-ink);
+  font-size: 14px;
+}
+
+.customer-overview__fact-source {
+  margin-block-start: 6px;
+  color: var(--overview-sub);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.customer-overview__fact-source > summary {
+  min-block-size: 24px;
+  flex-wrap: wrap;
+}
+
+.customer-overview__fact-source ul {
+  margin-block: 6px 0;
+  padding-inline-start: 20px;
+}
+
 .customer-overview__main,
 .customer-overview__rail {
   display: grid;
