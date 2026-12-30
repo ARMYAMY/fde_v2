@@ -4,12 +4,8 @@ import type { ProjectUpdateSchema } from "@contracts/project";
 import { canManageProject } from "../../../domain/project/access";
 import type { ProjectActor } from "../../../domain/project/access";
 import {
-  updateProjectFields,
-  withProjectWriteTransaction,
-  writeAudit,
-  writeStateHistory,
-} from "../../repositories/projectWriteRepository";
-import { enqueueDomainEvent } from "../../services/domainOutbox";
+  overviewTransaction, type OverviewProject, type OverviewStore,
+} from "../../../db/repositories/project/overviewStore";
 import { conflict, editableProject } from "./writeAccess";
 
 export async function updateProject(
@@ -17,6 +13,16 @@ export async function updateProject(
   input: z.infer<typeof ProjectUpdateSchema>
 ) {
   const { project } = await editableProject(actor, input.projectId);
+  return overviewTransaction(store => updateProjectIn(store, actor, project, input));
+}
+
+// Shared synchronous operation, after the caller has established edit access.
+export function updateProjectIn(
+  store: OverviewStore,
+  actor: ProjectActor,
+  project: OverviewProject,
+  input: z.infer<typeof ProjectUpdateSchema>
+) {
   const accessLevelChanged = input.accessLevel !== undefined && input.accessLevel !== project.accessLevel;
   if (accessLevelChanged && !canManageProject(actor, project)) {
     throw new TRPCError({
@@ -43,40 +49,35 @@ export async function updateProject(
   // Preserve the existing no-op: it returns before checking the supplied version.
   if (Object.keys(changes).length === 0) return project;
   const now = new Date();
-  return withProjectWriteTransaction(tx => {
-    const result = updateProjectFields(tx, project.id, input.expectedVersion, changes, now);
-    if (result.changes !== 1) conflict();
-    // Keep the historical response snapshot; DB memory metadata advances separately.
-    const after = { ...project, ...changes, version: project.version + 1 };
-    writeAudit(
-      tx,
-      actor.id,
-      "project",
+  if (store.update(project.id, input.expectedVersion, changes, now) !== 1) conflict();
+  // Keep the historical response snapshot; DB memory metadata advances separately.
+  const after = { ...project, ...changes, version: project.version + 1 };
+  store.audit(
+    actor.id,
+    "project",
+    project.id,
+    "project.updated",
+    project,
+    after
+  );
+  if (
+    input.accessLevel !== undefined &&
+    input.accessLevel !== project.accessLevel
+  ) {
+    store.history(
       project.id,
-      "project.updated",
-      project,
-      after
+      "access_level_changed",
+      actor.id,
+      { accessLevel: project.accessLevel },
+      { accessLevel: input.accessLevel }
     );
-    if (
-      input.accessLevel !== undefined &&
-      input.accessLevel !== project.accessLevel
-    ) {
-      writeStateHistory(
-        tx,
-        project.id,
-        "access_level_changed",
-        actor.id,
-        { accessLevel: project.accessLevel },
-        { accessLevel: input.accessLevel }
-      );
-    }
-    enqueueDomainEvent(tx, {
-      eventType: "project.updated",
-      aggregateType: "project",
-      aggregateId: project.id,
-      aggregateVersion: project.version + 1,
-      payload: { projectId: project.id, changedFields: Object.keys(changes) },
-    });
-    return after;
+  }
+  store.enqueue({
+    eventType: "project.updated",
+    aggregateType: "project",
+    aggregateId: project.id,
+    aggregateVersion: project.version + 1,
+    payload: { projectId: project.id, changedFields: Object.keys(changes) },
   });
+  return after;
 }
