@@ -4,8 +4,8 @@ import { getDb } from "../../../api/queries/connection";
 import type { ProjectWriteTransaction } from "../../../api/repositories/projectWriteRepository";
 
 type Tx = ProjectWriteTransaction;
-export function listKeyItemRows(projectId: number) {
-  return getDb()
+export function listKeyItemRows(projectId: number, reader: Pick<Tx, "select"> = getDb()) {
+  return reader
     .select()
     .from(projectKeyItems)
     .where(

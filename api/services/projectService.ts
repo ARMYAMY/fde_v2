@@ -5,7 +5,6 @@ import {
   customerGroups,
   projectMembers,
   projects,
-  stages,
   users,
 } from "@db/schema";
 import { type z } from "zod";
@@ -24,11 +23,13 @@ import {
 } from "./projectPolicy";
 import { enqueueDomainEvent } from "./domainOutbox";
 import { conflict, editableProject, notFound } from "../application/project/writeAccess";
-import { writeAudit, writeStateHistory } from "../repositories/projectWriteRepository";
+import { writeAudit } from "../repositories/projectWriteRepository";
+import { overviewStage, overviewTransaction } from "@db/repositories/project/overviewStore";
+import {
+  changeStageIn, changeStatusIn, requireMatchingStage, saveProjectState,
+} from "../application/project/overviewChanges";
 
 export { updateProject } from "../application/project/updateProject";
-
-type ProjectRow = typeof projects.$inferSelect;
 
 async function approvedUserOrThrow(userId: number) {
   const row = await getDb()
@@ -40,22 +41,6 @@ async function approvedUserOrThrow(userId: number) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "项目成员必须是正常账号",
-    });
-  }
-}
-
-async function validStageOrThrow(stageId: number, businessType: string) {
-  const row = await getDb()
-    .select({ id: stages.id, stageType: stages.stageType })
-    .from(stages)
-    .where(eq(stages.id, stageId))
-    .limit(1);
-  if (!row[0])
-    throw new TRPCError({ code: "NOT_FOUND", message: "阶段不存在" });
-  if (row[0].stageType !== businessType) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "阶段类型与商机/项目类型不匹配",
     });
   }
 }
@@ -84,7 +69,7 @@ export async function createProject(
   }
   await approvedUserOrThrow(input.ownerUserId);
   if (input.stageId != null)
-    await validStageOrThrow(input.stageId, input.businessType);
+    requireMatchingStage(overviewStage(input.stageId), input.businessType);
   const group = await getDb()
     .select({ id: customerGroups.id })
     .from(customerGroups)
@@ -106,19 +91,7 @@ export async function changeProjectStage(
   }
 ) {
   const { project } = await editableProject(actor, input.projectId);
-  if (input.stageId != null) {
-    await validStageOrThrow(input.stageId, project.businessType);
-  }
-  return mutateProjectState(
-    actor,
-    project,
-    input.expectedVersion,
-    "stage_changed",
-    input.reason,
-    {
-      stageId: input.stageId,
-    }
-  );
+  return overviewTransaction(store => changeStageIn(store, actor, project, input));
 }
 
 export async function convertProject(
@@ -132,15 +105,8 @@ export async function convertProject(
       message: "只有商机可以转换为项目",
     });
   }
-  return mutateProjectState(
-    actor,
-    project,
-    input.expectedVersion,
-    "converted_to_project",
-    input.reason,
-    {
-      businessType: "project",
-    }
+  return overviewTransaction(store =>
+    saveProjectState(store, actor, project, input, "converted_to_project", { businessType: "project" })
   );
 }
 
@@ -152,15 +118,8 @@ export async function archiveProject(
   if (project.status === "archived") {
     throw new TRPCError({ code: "BAD_REQUEST", message: "项目已经归档" });
   }
-  return mutateProjectState(
-    actor,
-    project,
-    input.expectedVersion,
-    "archived",
-    input.reason,
-    {
-      status: "archived",
-    }
+  return overviewTransaction(store =>
+    saveProjectState(store, actor, project, input, "archived", { status: "archived" })
   );
 }
 
@@ -174,79 +133,7 @@ export async function changeProjectStatus(
   }
 ) {
   const project = await manageableProject(actor, input.projectId);
-  if (project.status === "archived") {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "归档项目不能直接变更状态",
-    });
-  }
-  if (project.status === input.status) return project;
-  return mutateProjectState(
-    actor,
-    project,
-    input.expectedVersion,
-    "status_changed",
-    input.reason,
-    {
-      status: input.status,
-      isBlocked: 0,
-      completedAt: input.status === "completed" ? new Date() : null,
-    }
-  );
-}
-
-function mutateProjectState(
-  actor: ProjectActor,
-  project: ProjectRow,
-  expectedVersion: number,
-  changeType: string,
-  reason: string,
-  changes: Partial<ProjectRow>
-) {
-  const now = new Date();
-  return getDb().transaction(tx => {
-    const result = tx
-      .update(projects)
-      .set({
-        ...changes,
-        version: sql`${projects.version} + 1`,
-        memoryRevision: sql`${projects.memoryRevision} + 1`,
-        summaryStatus: "stale",
-        updatedAt: now,
-      })
-      .where(
-        and(eq(projects.id, project.id), eq(projects.version, expectedVersion))
-      )
-      .run();
-    if (result.changes !== 1) conflict();
-    const after = { ...project, ...changes, version: project.version + 1 };
-    writeStateHistory(
-      tx,
-      project.id,
-      changeType,
-      actor.id,
-      project,
-      after,
-      reason
-    );
-    writeAudit(
-      tx,
-      actor.id,
-      "project",
-      project.id,
-      `project.${changeType}`,
-      project,
-      after
-    );
-    enqueueDomainEvent(tx, {
-      eventType: `project.${changeType}`,
-      aggregateType: "project",
-      aggregateId: project.id,
-      aggregateVersion: project.version + 1,
-      payload: { projectId: project.id, reason },
-    });
-    return after;
-  });
+  return overviewTransaction(store => changeStatusIn(store, actor, project, input));
 }
 
 export async function addProjectMember(

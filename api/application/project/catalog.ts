@@ -18,6 +18,8 @@ import {
 } from "../../repositories/projectWriteRepository";
 import { enqueueDomainEvent } from "../../services/domainOutbox";
 import { conflict, notFound } from "./writeAccess";
+import { overviewTransaction } from "../../../db/repositories/project/overviewStore";
+import { changeBlockedIn } from "./overviewChanges";
 
 async function manageableProject(actor: ProjectActor, projectId: number) {
   const project = await getProjectRow(actor, projectId);
@@ -41,50 +43,7 @@ export async function changeProjectBlocked(
   }
 ) {
   const project = await manageableProject(actor, input.projectId);
-  if (input.blocked && project.status !== "active") {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "只有进行中的项目可以标记为受阻",
-    });
-  }
-  if (project.version !== input.expectedVersion) conflict();
-  if (project.isBlocked === Number(input.blocked)) return project;
-  return withProjectWriteTransaction(tx => {
-    const now = new Date();
-    const changes = { isBlocked: input.blocked ? 1 : 0 };
-    if (
-      updateCatalogProject(tx, project.id, input.expectedVersion, changes, now)
-        .changes !== 1
-    )
-      conflict();
-    const after = { ...project, ...changes, version: project.version + 1 };
-    writeStateHistory(
-      tx,
-      project.id,
-      "blocked_changed",
-      actor.id,
-      project,
-      after,
-      input.reason
-    );
-    writeAudit(
-      tx,
-      actor.id,
-      "project",
-      project.id,
-      "project.blocked_changed",
-      project,
-      after
-    );
-    enqueueDomainEvent(tx, {
-      eventType: "project.blocked_changed",
-      aggregateType: "project",
-      aggregateId: project.id,
-      aggregateVersion: after.version,
-      payload: { projectId: project.id, reason: input.reason },
-    });
-    return after;
-  });
+  return overviewTransaction(store => changeBlockedIn(store, actor, project, input));
 }
 
 export async function transferProjectOwner(
