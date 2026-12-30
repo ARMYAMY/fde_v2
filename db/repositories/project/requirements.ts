@@ -1,6 +1,6 @@
 import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
 import {
-  evidenceLinks, projectEvents, projectPlanItems, projectTaskRequirementLinks,
+  evidenceLinks, projectEvents, projectPlanItems, projects, projectTaskRequirementLinks,
   requirementRevisions, requirements, users,
 } from "../../schema";
 import { getDb, type AppDatabase, type AppTransaction } from "../../../api/queries/connection";
@@ -87,11 +87,24 @@ function nextCode(
 export function requirementOperations(tx: AppTransaction) {
   return {
     access: createRiskAccessReader(tx),
-    find: (id: number) => tx.select({ requirement: requirements, isManual })
+    find: (id: number, projectId?: number) => tx.select({ requirement: requirements, isManual })
       .from(requirements)
       .leftJoin(projectEvents, manualCreation)
-      .where(and(eq(requirements.id, id), isNull(requirements.deletedAt)))
+      .where(and(eq(requirements.id, id), isNull(requirements.deletedAt),
+        projectId === undefined ? undefined : eq(requirements.projectId, projectId)))
       .get(),
+    // The IMMEDIATE transaction serializes lookup and insert. Keep the v0
+    // event key intact: it also proves manual origin for subsequent edits.
+    receipt: (projectId: number, actorId: number, batchKey: string) => tx.select({
+      targetId: projectEvents.targetId, action: projectEvents.actionType,
+      key: projectEvents.uniqueKey, metadata: projectEvents.metadataJson, projectVersion: projects.version,
+    }).from(projectEvents)
+      .innerJoin(projects, eq(projects.id, projectEvents.projectId))
+      .where(and(
+        eq(projectEvents.projectId, projectId), eq(projectEvents.createdBy, actorId),
+        eq(projectEvents.batchKey, batchKey), eq(projectEvents.targetType, "requirement"),
+        eq(projectEvents.sourceState, "human")
+      )).get(),
     create: (values: Omit<typeof requirements.$inferInsert, "code">) =>
       tx.insert(requirements)
         .values({ ...values, code: nextCode(tx, values.projectId) })
