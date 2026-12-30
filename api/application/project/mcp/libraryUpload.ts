@@ -56,7 +56,7 @@ function prepare(user: User, raw: Intent, delivery: Delivery) {
   if (!verifiedMetadata({ originalFileName: fileName, fileSize, fileSha256: sha256 }))
     throw new TRPCError({ code: "BAD_REQUEST", message: "原文件名称或格式无效" });
   const guard: LibraryUploadGuard = {
-    revalidate, sha256,
+    revalidate, sha256, fileSize,
     fingerprint: libraryWriteIdentity("upload", [
       tokenId, id, projectId, expectedProjectVersion, materialStage, occurredAt, fileName, fileSize, sha256,
     ]),

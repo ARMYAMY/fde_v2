@@ -104,6 +104,14 @@ export function registerOriginalIn(
       )
     )
     .get();
+  // A matching persisted operation was already replayed before file I/O. A new MCP
+  // operation must still match the project revision, even when the bytes already exist.
+  // Web uploads and knowledge adoption retain their existing content deduplication rules.
+  if (project.version !== expectedVersion && (revalidate || !duplicate))
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "项目已更新，请刷新后重试",
+    });
   if (duplicate) {
     if (duplicate.archivedAt || !duplicate.storageKey)
       throw new TRPCError({
@@ -118,11 +126,6 @@ export function registerOriginalIn(
       operationId,
     };
   }
-  if (project.version !== expectedVersion)
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: "项目已更新，请刷新后重试",
-    });
   const active = tx
     .select({ title: sourceDocuments.title, originalFileName: sourceDocuments.originalFileName })
     .from(sourceDocuments)

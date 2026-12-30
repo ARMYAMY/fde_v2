@@ -81,7 +81,7 @@ export async function saveLibraryUpload(
   const operation = beginLibraryOperation(actor, projectId, operationId, fingerprint, guard?.revalidate);
   async function confirmDuplicate(original: NonNullable<typeof operation.replay>) {
     const { item, projectVersion, receipt } = await verifySavedUpload(actor, projectId, operationId, root,
-      { token: operation.token, fingerprint }, original, fileSha256, guard?.revalidate);
+      { token: operation.token, fingerprint }, original, fileSha256, guard);
     // For MCP, duplicate describes the original outcome, even when its response was lost.
     return { item, duplicate: guard ? receipt.duplicate === true : true, operationId, projectVersion };
   }

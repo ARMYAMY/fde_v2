@@ -15,6 +15,7 @@ type UploadedItem = NonNullable<ReturnType<OperationStore["source"]>>;
 export type LibraryUploadGuard = {
   fingerprint: string;
   sha256: string;
+  fileSize: number;
   revalidate: (account?: { role: string; mustChangePassword: boolean }) => true;
 };
 
@@ -69,12 +70,13 @@ export function failLibraryOperation(key: string, token: string) {
 export async function verifySavedUpload(
   actor: ProjectActor, projectId: number, operationId: string, root: string,
   binding: Pick<UploadReceipt, "token" | "fingerprint">, original: UploadedItem, expectedHash: string | null,
-  revalidate?: LibraryUploadGuard["revalidate"],
+  guard?: LibraryUploadGuard,
 ) {
-  if (!original.storageKey || !expectedHash || original.fileSha256 !== expectedHash) throw unavailable();
+  if (!original.storageKey || !expectedHash || original.fileSha256 !== expectedHash ||
+      (guard && original.fileSize !== guard.fileSize)) throw unavailable();
   await verifyExistingOriginal(root, original.storageKey, expectedHash);
   return uploadOperationTransaction(store => {
-    const { item, receipt, projectVersion } = operationState(store, actor, projectId, operationId, revalidate);
+    const { item, receipt, projectVersion } = operationState(store, actor, projectId, operationId, guard?.revalidate);
     if (!receipt || receipt.state !== "saved" || receipt.token !== binding.token ||
         receipt.fingerprint !== binding.fingerprint || !item || item.id !== original.id ||
         item.storageKey !== original.storageKey || item.fileSha256 !== expectedHash ||
@@ -93,7 +95,7 @@ export async function resolveLibraryOperation(actor: ProjectActor, projectId: nu
     throw new TRPCError({ code: "CONFLICT", message: "上传操作与原请求不一致" });
   return item
     ? verifySavedUpload(actor, projectId, operationId, root, receipt, item,
-        guard?.sha256 ?? item.fileSha256, guard?.revalidate)
+        guard?.sha256 ?? item.fileSha256, guard)
     : { item: undefined, receipt, projectVersion };
 }
 

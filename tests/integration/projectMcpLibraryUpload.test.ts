@@ -170,6 +170,22 @@ it("does not duplicate effects on concurrent submission, lost response or a repe
   expect(await readdir(path.join(root, String(project.id)))).toEqual([path.basename(source.storageKey!)]);
 });
 
+it("requires a current revision for a new operation even when its bytes already exist", async () => {
+  const { owner, project, context } = fixture();
+  const { file, input } = selection(project.id);
+  const original = await uploadProjectFile(owner, input, file, context());
+  const once = writes();
+  const stale = { ...input, operationId: randomUUID() };
+  await expect(uploadProjectFile(owner, stale, file, context())).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await readProjectFileUpload(owner, stale, context())).toMatchObject({ state: "failed" });
+  expect(await uploadProjectFile(owner, input, file, context())).toEqual(original);
+  const current = { ...input, operationId: randomUUID(), expectedProjectVersion: original.projectVersion };
+  expect(await uploadProjectFile(owner, current, file, context()))
+    .toMatchObject({ sourceDocumentId: original.sourceDocumentId, duplicate: true });
+  expect(writes()).toEqual(once);
+  expect(await readdir(path.join(root, String(project.id)))).toHaveLength(1);
+});
+
 it("keeps search, stage counts, original and upload receipt consistent across a later edit", async () => {
   const { owner, member, project, context } = fixture();
   const { file, input } = selection(project.id, "阶段草案.docx", formats.docx);
@@ -261,6 +277,18 @@ it("rejects observers, cross-project callers, changed principals and stale proje
   }
   await expect(uploadProjectFile(owner, { ...input, expectedProjectVersion: 2 }, file, context())).rejects.toMatchObject({ code: "CONFLICT" });
   expect(writes()).toEqual(before);
+});
+
+it("refuses a saved receipt when the registered size no longer matches the delivered bytes", async () => {
+  const { owner, project, context } = fixture();
+  const { file, input } = selection(project.id);
+  const { sourceDocumentId } = await uploadProjectFile(owner, input, file, context());
+  db.update(schema.sourceDocuments).set({ fileSize: input.fileSize + 1 })
+    .where(eq(schema.sourceDocuments.id, sourceDocumentId)).run();
+  const once = writes();
+  await expect(readProjectFileUpload(owner, input, context())).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(uploadProjectFile(owner, input, file, context())).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(writes()).toEqual(once);
 });
 
 it("never confirms a saved receipt against corrupted bytes or rewrites the original on replay", async () => {

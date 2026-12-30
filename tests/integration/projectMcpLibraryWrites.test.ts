@@ -48,7 +48,7 @@ afterEach(() => {
 });
 afterAll(() => { sqlite.close(); });
 
-function fixture() {
+function fixture(sourceType = "file") {
   const account = (username: string) => db.insert(schema.users).values({
     username, status: "approved", role: "user", passwordHash: "fixture-hash",
   }).returning({ id: schema.users.id, username: schema.users.username,
@@ -68,7 +68,7 @@ function fixture() {
   const projectId = project("A"), other = project("B");
   const storageKey = projectId + "/" + randomUUID() + ".md";
   const source = db.insert(schema.sourceDocuments).values({
-    projectId, customerGroupId: group.id, sourceType: "file", title: "旧展示名.md", materialStage: "需求分析",
+    projectId, customerGroupId: group.id, sourceType, title: "旧展示名.md", materialStage: "需求分析",
     storageKey, originalFileName: "原件.md", fileSha256: digest, fileSize: bytes.length, mimeType: "text/markdown",
     summary: "保留原摘要", occurredAt: new Date(), createdBy: owner.id,
   }).returning().get();
@@ -109,8 +109,8 @@ it("keeps writes isolated even if a caller adds the tool to a test registry", as
 });
 
 // The project-side tool is invoked directly in these tests, without changing PAT scopes or public registration.
-it("renames and reclassifies atomically, keeping the original and its business link intact", async () => {
-  const { editor, owner, source, request, target } = fixture();
+it.each(["file", "upload"])("renames and reclassifies %s atomically, keeping the original and its business link intact", async sourceType => {
+  const { editor, owner, source, request, target } = fixture(sourceType);
   const { projectId } = target;
   const root = await mkdtemp(path.join(process.env.FDE_TEST_ROOT!, "mcp-metadata-"));
   await mkdir(path.join(root, String(projectId)));

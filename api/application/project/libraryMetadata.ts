@@ -42,7 +42,7 @@ function saveMetadata(actor: ProjectActor, input: LibraryMetadataInput,
   return libraryMetadataTransaction(store => {
     const current = store.source(input.sourceDocumentId, operation?.projectId);
     if (!current || current.archivedAt ||
-        (operation && (current.sourceType !== "file" || !current.storageKey || !current.originalFileName)))
+        (operation && (!["file", "upload"].includes(current.sourceType) || !current.storageKey || !current.originalFileName)))
       throw new TRPCError({code:"NOT_FOUND",message:"资料不存在或已归档"});
     const { project, writerRole, mustChangePassword } = access(store, actor, current.projectId, true);
     if (operation && (mustChangePassword || writerRole !== actor.role))
